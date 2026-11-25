@@ -3,10 +3,7 @@ use std::collections::{HashSet, VecDeque};
 use geometry::{Rectangle, Vector};
 use itertools::Itertools as _;
 
-use crate::{
-    Error, GameStateExt as _,
-    pathfinding::{self, MovementCost},
-};
+use crate::{Error, GameStateExt as _};
 use game_state::{GameState, ItemId, ObjectKind, ResourceClumpKind, TileMap};
 
 use super::LocationExt as _;
@@ -273,19 +270,12 @@ impl FarmPlan {
                 } else {
                     // After the first seed, pick the tile that is the
                     // furthest from all previous seeds.
-                    MovementCost {
-                        map: region.map(|b| if *b { Some(0) } else { None }),
-                        kind: pathfinding::MovementKind::UnblockedDiagonals,
-                        include_border: false,
-                        walkable: region.map(|_| true),
-                        chairable: region.map(|_| false),
-                    }
-                    .iter_dijkstra(
-                        &seeds,
-                        pathfinding::SearchDirection::Forward,
-                    )
-                    .map(|(tile, _)| tile)
-                    .last()
+                    farm.pathfinding(&game_state.statics)
+                        .ignoring_small_obstacles()
+                        .iter_dijkstra_forward(&seeds)
+                        .map(|(tile, _)| tile)
+                        .filter(|tile| region.is_set(*tile))
+                        .last()
                 };
 
                 // Fallback, in case there's no route to the region,
