@@ -12,18 +12,34 @@ pub struct Pathfinding<'a> {
     location: &'a Location,
 
     /// The allowed movement types for the player to make.
-    kind: MovementKind,
+    movement_rules: MovementRules,
 
-    /// If true, results will allow the final tile of a path to be on
-    /// an unreachable tile.  If false, the final tile of a path must
-    /// not be blocked.
-    ///
-    /// Including the border is useful when identifying tiles on which
-    /// a tool may be used, where the player only needs to stand next
-    /// to the final tile.  Excluding the border is useful when
-    /// identifying tiles on which the player may stand.
-    include_border: bool,
+    /// How per-tile movement costs should be computed.
+    cost_rules: TileCostRules,
+}
 
+#[derive(Debug, Clone, Copy)]
+pub enum MovementKind {
+    /// Only allow movement by in cardinal directions.
+    Cardinal,
+
+    /// Allow movement along unblocked diagonals.  This requires both
+    /// off-diagonal tiles to be clear, as the player's bounding box
+    /// will intersect with those tiles during the movement.  For
+    /// example, to move from NW to SE, the tiles to NE and SW must be
+    /// clear.
+    UnblockedDiagonals,
+
+    /// Allow movement by walking along unblocked diagonals, and by
+    /// performing chair jumps.
+    ChairJump,
+}
+
+/// Rules from which to determine the costs of moving through a tile.
+///
+/// These are set by the caller, and then applied to a given location.
+#[derive(Debug, Clone)]
+struct TileCostRules {
     /// If `Some(cost)`, allow walking through tiles that contain
     /// small stone debris, with an additional penalty as specified.
     /// If `None`, do not allow walking through tiles that contain
@@ -35,10 +51,10 @@ pub struct Pathfinding<'a> {
     /// If `None`, do not allow walking through tiles that contain 2x2
     /// boulders.
     ///
-    /// This only applies to boulders outside of the mines, in the
-    /// mines, which requires an iron pickaxe.  See
-    /// `clear_mine_boulders` for clearing of boulders on the farm,
-    /// which can be broken using a regular pickaxe.
+    /// This applies specifically to boulders outside of the mines,
+    /// which require an iron pickaxe.  See `clear_mine_boulders` for
+    /// clearing of boulders in the mine, as those can be broken using
+    /// a regular pickaxe.
     clear_boulders: Option<u64>,
 
     /// If `Some(cost)`, allow walking through tiles that contain 2x2
@@ -46,9 +62,9 @@ pub struct Pathfinding<'a> {
     /// specified.  If `None`, do not allow walking through tiles that
     /// contain 2x2 boulders.
     ///
-    /// This only applies to boulders in the mines, which can be
-    /// broken using a regular pickaxe.  See `clear_boulders` for
-    /// clearing of boulders on the farm, which requires an iron
+    /// This applies specifically to boulders in the mines, which can
+    /// be broken using a regular pickaxe.  See `clear_boulders` for
+    /// clearing of boulders on the farm, which require an iron
     /// pickaxe.
     clear_mine_boulders: Option<u64>,
 
@@ -100,48 +116,28 @@ pub struct Pathfinding<'a> {
     npc_proximity_cost: Option<u64>,
 }
 
+/// Computed costs and allowed movements through a tile.
 #[derive(Debug, Clone, Copy)]
-pub enum MovementKind {
-    /// Only allow movement by in cardinal directions.
-    Cardinal,
-
-    /// Allow movement along unblocked diagonals.  This requires both
-    /// off-diagonal tiles to be clear, as the player's bounding box
-    /// will intersect with those tiles during the movement.  For
-    /// example, to move from NW to SE, the tiles to NE and SW must be
-    /// clear.
-    UnblockedDiagonals,
-
-    /// Allow movement by walking along unblocked diagonals, and by
-    /// performing chair jumps.
-    ChairJump,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct TileDetails {
+struct TileCosts {
     /// Additional traversal costs for the tile.  Should be relative
     /// to the cost of walking across a single tile, which is defined
     /// to be 1000.
     ///
-    /// If `None`, the tile will be used for the path.
+    /// If `None`, the tile will be not used for the path.
     cost: Option<u64>,
 
     /// True if a chair can be placed down on the tile, false
     /// otherwise.
     chairable: bool,
 
-    /// True if the tile can be walked on.  Used to determine
-    /// valid exit locations when standing up from a chair.
-    walkable: bool,
+    /// True if the tile can be used when standing up from a chair.
+    stand_up_target: bool,
 }
 
+/// Which rules to apply when determining potential paths between
+/// tiles.
 #[derive(Debug, Clone)]
-struct MovementCost {
-    /// Per-tile information relevant to pathfinding.  Determines
-    /// which movement options can legally be used, and whether
-    /// passing through the tile should be penalized.
-    map: TileMap<TileDetails>,
-
+struct MovementRules {
     /// The allowed movement types for the player to make.
     kind: MovementKind,
 
@@ -154,6 +150,18 @@ struct MovementCost {
     /// to the final tile.  Excluding the border is useful when
     /// identifying tiles on which the player may stand.
     include_border: bool,
+}
+
+/// The computed costs to travel on each tile within a room.
+#[derive(Debug, Clone)]
+struct LocalMovement {
+    /// Per-tile information relevant to pathfinding.  Determines
+    /// which movement options can legally be used, and whether
+    /// passing through the tile should be penalized.
+    map: TileMap<TileCosts>,
+
+    /// The movement rules to follow.
+    movement_rules: MovementRules,
 }
 
 /// Movement that may be taken by the bot as part of pathfinding
@@ -181,6 +189,27 @@ pub struct ChairJump {
 
     /// The direction the chair should be facing when placed.
     pub facing: CardinalDirection,
+}
+
+struct IterDijkstra {
+    /// Which tiles have been completed in this search
+    finished: TileMap<bool>,
+
+    /// Sorted set of upcoming tiles to visit
+    to_visit: std::collections::BTreeSet<DijkstraEntry>,
+
+    /// Movement costs through each tile
+    costs: TileMap<TileCosts>,
+
+    /// Allowed movement rules
+    movement_rules: MovementRules,
+
+    /// The direction in which the search proceeds.  Used to determine
+    /// which chair-jumps are allowed, since they are not symmetric
+    /// under time reversal.
+    ///
+    /// TODO: Should this be part of `MovementRules`?
+    search_dir: SearchDirection,
 }
 
 /// Tracking for points during A* search.
@@ -263,394 +292,231 @@ impl<'a> Pathfinding<'a> {
         Pathfinding {
             location,
             statics,
-            kind: MovementKind::UnblockedDiagonals,
-            clear_stone: None,
-            clear_boulders: None,
-            clear_mine_boulders: None,
-            clear_wood: None,
-            clear_stumps: None,
-            clear_breakables: None,
-            clear_forage: None,
-            clear_trees: None,
-            grass_penalty: 100,
-            clear_craftables: None,
-            include_border: false,
-            avoid_npcs: true,
-            npc_proximity_cost: Some(0),
+            movement_rules: MovementRules {
+                kind: MovementKind::UnblockedDiagonals,
+                include_border: false,
+            },
+            cost_rules: TileCostRules {
+                clear_stone: None,
+                clear_boulders: None,
+                clear_mine_boulders: None,
+                clear_wood: None,
+                clear_stumps: None,
+                clear_breakables: None,
+                clear_forage: None,
+                clear_trees: None,
+                grass_penalty: 100,
+                clear_craftables: None,
+                avoid_npcs: true,
+                npc_proximity_cost: Some(0),
+            },
         }
     }
 
     pub fn forbid_diagonals(self) -> Self {
         Self {
-            kind: MovementKind::Cardinal,
+            movement_rules: MovementRules {
+                kind: MovementKind::Cardinal,
+                ..self.movement_rules
+            },
             ..self
         }
     }
 
     pub fn allow_chair_jump(self) -> Self {
         Self {
-            kind: MovementKind::ChairJump,
+            movement_rules: MovementRules {
+                kind: MovementKind::ChairJump,
+                ..self.movement_rules
+            },
+
             ..self
         }
     }
 
     pub fn stone_clearing_cost(self, cost: u64) -> Self {
         Self {
-            clear_stone: Some(cost),
+            cost_rules: TileCostRules {
+                clear_stone: Some(cost),
+                ..self.cost_rules
+            },
             ..self
         }
     }
     pub fn mine_boulder_clearing_cost(self, cost: u64) -> Self {
         Self {
-            clear_mine_boulders: Some(cost),
+            cost_rules: TileCostRules {
+                clear_mine_boulders: Some(cost),
+                ..self.cost_rules
+            },
             ..self
         }
     }
     pub fn wood_clearing_cost(self, cost: u64) -> Self {
         Self {
-            clear_wood: Some(cost),
+            cost_rules: TileCostRules {
+                clear_wood: Some(cost),
+                ..self.cost_rules
+            },
             ..self
         }
     }
     #[allow(dead_code)]
     pub fn stump_clearing_cost(self, cost: u64) -> Self {
         Self {
-            clear_stumps: Some(cost),
+            cost_rules: TileCostRules {
+                clear_stumps: Some(cost),
+                ..self.cost_rules
+            },
             ..self
         }
     }
     pub fn clear_breakables(self, clear_breakables: bool) -> Self {
         Self {
-            clear_breakables: clear_breakables.then(|| 0),
+            cost_rules: TileCostRules {
+                clear_breakables: clear_breakables.then(|| 0),
+                ..self.cost_rules
+            },
             ..self
         }
     }
     pub fn breakable_clearing_cost(self, cost: u64) -> Self {
         Self {
-            clear_breakables: Some(cost),
+            cost_rules: TileCostRules {
+                clear_breakables: Some(cost),
+                ..self.cost_rules
+            },
             ..self
         }
     }
     #[allow(dead_code)]
     pub fn forage_clearing_cost(self, cost: u64) -> Self {
         Self {
-            clear_forage: Some(cost),
+            cost_rules: TileCostRules {
+                clear_forage: Some(cost),
+                ..self.cost_rules
+            },
             ..self
         }
     }
     pub fn tree_clearing_cost(self, cost: u64) -> Self {
         Self {
-            clear_trees: Some(cost),
+            cost_rules: TileCostRules {
+                clear_trees: Some(cost),
+                ..self.cost_rules
+            },
             ..self
         }
     }
     pub fn do_not_clear_trees(self) -> Self {
         Self {
-            clear_trees: None,
+            cost_rules: TileCostRules {
+                clear_trees: None,
+                ..self.cost_rules
+            },
             ..self
         }
     }
 
     pub fn grass_movement_cost(self, grass_penalty: u64) -> Self {
         Self {
-            grass_penalty,
+            cost_rules: TileCostRules {
+                grass_penalty,
+                ..self.cost_rules
+            },
             ..self
         }
     }
 
     pub fn craftable_clearing_cost(self, cost: u64) -> Self {
         Self {
-            clear_craftables: Some(cost),
+            cost_rules: TileCostRules {
+                clear_craftables: Some(cost),
+                ..self.cost_rules
+            },
             ..self
         }
     }
 
     pub fn ignoring_small_obstacles(self) -> Self {
         Self {
-            clear_stone: Some(0),
-            clear_wood: Some(0),
-            clear_breakables: Some(0),
-            clear_forage: Some(0),
-            clear_trees: Some(0),
-            clear_craftables: Some(0),
-            grass_penalty: 0,
+            cost_rules: TileCostRules {
+                clear_stone: Some(0),
+                clear_wood: Some(0),
+                clear_breakables: Some(0),
+                clear_forage: Some(0),
+                clear_trees: Some(0),
+                clear_craftables: Some(0),
+                grass_penalty: 0,
+                ..self.cost_rules
+            },
             ..self
         }
     }
 
     pub fn ignoring_obstacles(self) -> Self {
+        let self_ = self.ignoring_small_obstacles();
         Self {
-            clear_boulders: Some(0),
-            clear_mine_boulders: Some(0),
-            clear_wood: Some(0),
-            clear_stumps: Some(0),
-            ..self.ignoring_small_obstacles()
+            cost_rules: TileCostRules {
+                clear_boulders: Some(0),
+                clear_mine_boulders: Some(0),
+                clear_wood: Some(0),
+                clear_stumps: Some(0),
+                ..self_.cost_rules
+            },
+            ..self_
         }
     }
 
     pub fn avoid_npcs(self, avoid_npcs: bool) -> Self {
-        Self { avoid_npcs, ..self }
+        Self {
+            cost_rules: TileCostRules {
+                avoid_npcs,
+                ..self.cost_rules
+            },
+            ..self
+        }
     }
 
     pub fn npc_proximity_cost(self, npc_proximity_cost: u64) -> Self {
         Self {
-            npc_proximity_cost: Some(npc_proximity_cost),
+            cost_rules: TileCostRules {
+                npc_proximity_cost: Some(npc_proximity_cost),
+                ..self.cost_rules
+            },
             ..self
         }
     }
 
     pub fn include_border(self, include_border: bool) -> Self {
         Self {
-            include_border,
+            movement_rules: MovementRules {
+                include_border,
+                ..self.movement_rules
+            },
             ..self
         }
     }
 
-    /// An iterator of (tile,movement_cost)
-    ///
-    /// Each element specifies a tile, and an update to the movement
-    /// cost required for passing through a tile.  If any update is
-    /// `None`, then that tile is impassable.
-    fn movement_cost_component(
-        &self,
-    ) -> impl Iterator<Item = (Vector<isize>, TileDetails)> + '_ {
-        let loc = &self.location;
+    fn local_movement(&self) -> LocalMovement {
+        let map = self.cost_rules.tile_costs(self.location, self.statics);
 
-        // Handle tiles that are not passable, even with an additional
-        // movement cost.
-        let iter_blocked = loc
-            .blocked
-            .iter()
-            .filter(|(_, b)| **b)
-            .map(|(tile, _)| tile);
-
-        let iter_bush = loc.iter_bush_tiles();
-
-        let iter_furniture = loc
-            .furniture
-            .iter()
-            .filter(|piece| !piece.is_walkable())
-            .flat_map(|piece| piece.shape.iter_points());
-
-        let iter_buildings = loc.iter_building_tiles();
-
-        let iter_unwalkable = std::iter::empty()
-            .chain(iter_blocked)
-            .chain(iter_bush)
-            .chain(iter_furniture)
-            .chain(iter_buildings)
-            .map(|tile| (tile, TileDetails::blocked()));
-
-        let iter_npcs = loc
-            .characters
-            .iter()
-            .chain(
-                loc.current_event
-                    .iter()
-                    .flat_map(|event| event.characters.iter()),
-            )
-            .filter(|_| self.avoid_npcs)
-            .filter(|character| !character.is_monster())
-            .map(|character| character.tile())
-            .flat_map(|tile| {
-                let npc_tile =
-                    self.avoid_npcs.then(|| (tile, TileDetails::blocked()));
-                let npc_region = tile.iter_nearby().map(|adj| {
-                    (
-                        adj,
-                        TileDetails {
-                            cost: self.npc_proximity_cost,
-                            chairable: true,
-                            walkable: true,
-                        },
-                    )
-                });
-                npc_tile.into_iter().chain(npc_region)
-            });
-
-        // Handle tiles that may be passable, but with an additional
-        // movement cost.
-        let iter_clumps = loc.resource_clumps.iter().flat_map(|clump| {
-            let cost = match &clump.kind {
-                ResourceClumpKind::Stump => self.clear_stumps,
-                ResourceClumpKind::Boulder => self.clear_boulders,
-                ResourceClumpKind::MineBoulder => self.clear_mine_boulders,
-                _ => None,
-            };
-            clump.shape.iter_points().map(move |tile| {
-                (
-                    tile,
-                    TileDetails {
-                        cost,
-                        chairable: true,
-                        walkable: true,
-                    },
-                )
-            })
-        });
-
-        let iter_obj = loc.objects.iter().map(|obj| {
-            let cost = match &obj.kind {
-                ObjectKind::Stone(_) => self.clear_stone,
-                ObjectKind::Wood => self.clear_wood,
-                ObjectKind::Fiber | ObjectKind::MineBarrel => {
-                    self.clear_breakables
-                }
-                ObjectKind::Tree(tree) if tree.growth_stage > 0 => {
-                    self.clear_trees
-                }
-                ObjectKind::Grass => Some(self.grass_penalty),
-
-                ObjectKind::CraftingMachine(_)
-                | ObjectKind::Sprinkler(_)
-                | ObjectKind::Scarecrow => self.clear_craftables,
-
-                other if other.is_walkable(self.statics) => {
-                    // Can walk on this tile without penalty (e.g. a
-                    // rug on the floor)
-                    Some(0)
-                }
-                other if other.is_forage() => self.clear_forage,
-                _ => None,
-            };
-
-            (
-                obj.tile,
-                TileDetails {
-                    cost,
-                    chairable: true,
-                    walkable: true,
-                },
-            )
-        });
-
-        let iter_no_stand_up = {
-            let iter_warps = loc
-                .warps
-                .iter()
-                .filter(|warp| matches!(warp.kind, WarpKind::Automatic))
-                .map(|warp| warp.location)
-                .flat_map(|tile| {
-                    Direction::VALUES
-                        .into_iter()
-                        .map(|dir| dir.offset())
-                        .chain([Vector::zero()])
-                        .map(move |offset| tile + offset)
-                });
-            let iter_obstructed = loc.iter_obstructed_tiles(&self.statics);
-
-            std::iter::empty()
-                .chain(iter_warps)
-                .chain(iter_obstructed)
-                .map(|tile| {
-                    (
-                        tile,
-                        TileDetails {
-                            cost: Some(0),
-                            chairable: false,
-                            walkable: false,
-                        },
-                    )
-                })
-        };
-
-        let iter_no_chair = {
-            let no_furniture = loc.no_furniture.iter_true();
-            let near_buildings = loc.buildings.iter().flat_map(|building| {
-                let below_farmhouse_door = (building.kind == "Farmhouse")
-                    .then(|| building.shape.top_left + Vector::new(5, 5));
-                building.shape.iter_points().chain(below_farmhouse_door)
-            });
-            let iter_obj = loc
-                .objects
-                .iter()
-                .filter(|obj| match &obj.kind {
-                    ObjectKind::ArtifactSpot | ObjectKind::SeedSpot => true,
-                    ObjectKind::HoeDirt(dirt) => dirt.crop.is_some(),
-                    ObjectKind::Tree(_) => true,
-                    _ => false,
-                })
-                .map(|obj| obj.tile);
-            std::iter::empty()
-                .chain(no_furniture)
-                .chain(near_buildings)
-                .chain(iter_obj)
-                .map(|tile| {
-                    (
-                        tile,
-                        TileDetails {
-                            cost: Some(0),
-                            chairable: false,
-                            walkable: true,
-                        },
-                    )
-                })
-        };
-
-        std::iter::empty()
-            .chain(iter_unwalkable)
-            .chain(iter_clumps)
-            .chain(iter_obj)
-            .chain(iter_npcs)
-            .chain(iter_no_stand_up)
-            .chain(iter_no_chair)
-    }
-
-    fn movement_cost(&self) -> MovementCost {
-        // Collect all the tile costs into a single TileMap
-        let mut map = self.location.blocked.map(|_| TileDetails {
-            cost: Some(0),
-            chairable: true,
-            walkable: true,
-        });
-
-        self.movement_cost_component()
-            .for_each(|(tile, component)| {
-                if let Some(details) = map.get_mut(tile) {
-                    details.cost = match (details.cost, component.cost) {
-                        (None, _) | (_, None) => None,
-                        (Some(a), Some(b)) => {
-                            // Add the two costs together, as some objects can
-                            // coexist on the same tile.  For example, a stone
-                            // that has grass underneath it.
-                            Some(a + b)
-                        }
-                    };
-
-                    details.walkable = details.walkable && component.walkable;
-                    details.chairable =
-                        details.chairable && component.chairable;
-                }
-            });
-
-        MovementCost {
+        LocalMovement {
             map,
-            kind: self.kind,
-            include_border: self.include_border,
+            movement_rules: self.movement_rules.clone(),
         }
     }
 
-    /// Check if a single tile is walkable.  If checking several
-    /// tiles, may be faster to use `Pathfinding.walkable` instead.
-    #[allow(dead_code)]
-    pub fn tile_is_walkable(&self, tile: Vector<isize>) -> bool {
-        self.location.blocked.in_bounds(tile)
-            && self
-                .movement_cost_component()
-                .filter(|(component_tile, _)| component_tile == &tile)
-                .all(|(_, details)| details.cost.is_some())
-    }
-
     pub fn walkable(&self) -> TileMap<bool> {
-        self.movement_cost().walkable()
+        self.local_movement().walkable()
     }
 
     pub fn clear(&self) -> TileMap<bool> {
-        self.movement_cost().clear()
+        self.local_movement().clear()
     }
 
     pub fn reachable(&self, initial: Vector<isize>) -> TileMap<bool> {
-        self.movement_cost().reachable(initial)
+        self.local_movement().reachable(initial)
     }
 
     pub fn distances_forward(
@@ -674,7 +540,7 @@ impl<'a> Pathfinding<'a> {
     ) -> TileMap<Option<u64>> {
         let mut distances = self.location.blocked.map(|_| None);
 
-        self.movement_cost()
+        self.local_movement()
             .iter_dijkstra(tiles, search_dir)
             .for_each(|(tile, dist)| {
                 assert!(distances[tile].is_none());
@@ -743,7 +609,7 @@ impl<'a> Pathfinding<'a> {
         initial: Vector<isize>,
         goal: impl TileSet + Copy,
     ) -> Result<Vec<Vector<isize>>, Error> {
-        self.movement_cost()
+        self.local_movement()
             .path_between(initial, goal, &self.location.name)
     }
 
@@ -752,7 +618,7 @@ impl<'a> Pathfinding<'a> {
         initial: impl TileSet,
         search_dir: SearchDirection,
     ) -> impl Iterator<Item = DijkstraEntry> {
-        self.movement_cost()
+        self.local_movement()
             .iter_dijkstra_entries(initial, search_dir)
     }
 
@@ -766,7 +632,7 @@ impl<'a> Pathfinding<'a> {
         &'b self,
         initial: impl TileSet,
     ) -> impl Iterator<Item = (Vector<isize>, u64)> {
-        self.movement_cost()
+        self.local_movement()
             .iter_dijkstra(initial, SearchDirection::Forward)
     }
 
@@ -780,22 +646,254 @@ impl<'a> Pathfinding<'a> {
         &'b self,
         goal: impl TileSet,
     ) -> impl Iterator<Item = (Vector<isize>, u64)> {
-        self.movement_cost()
+        self.local_movement()
             .iter_dijkstra(goal, SearchDirection::Reverse)
     }
 }
 
-impl TileDetails {
+impl TileCostRules {
+    /// An iterator of (tile,movement_cost)
+    ///
+    /// Each element specifies a tile, and an update to the movement
+    /// cost required for passing through a tile.  If any update is
+    /// `None`, then that tile is impassable.
+    fn movement_cost_component<'a>(
+        &'a self,
+        loc: &'a Location,
+        statics: &'a StaticState,
+    ) -> impl Iterator<Item = (Vector<isize>, TileCosts)> + 'a {
+        // Handle tiles that are not passable, even with an additional
+        // movement cost.
+        let iter_blocked = loc
+            .blocked
+            .iter()
+            .filter(|(_, b)| **b)
+            .map(|(tile, _)| tile);
+
+        let iter_bush = loc.iter_bush_tiles();
+
+        let iter_furniture = loc
+            .furniture
+            .iter()
+            .filter(|piece| !piece.is_walkable())
+            .flat_map(|piece| piece.shape.iter_points());
+
+        let iter_buildings = loc.iter_building_tiles();
+
+        let iter_unwalkable = std::iter::empty()
+            .chain(iter_blocked)
+            .chain(iter_bush)
+            .chain(iter_furniture)
+            .chain(iter_buildings)
+            .map(|tile| (tile, TileCosts::blocked()));
+
+        let iter_npcs = loc
+            .characters
+            .iter()
+            .chain(
+                loc.current_event
+                    .iter()
+                    .flat_map(|event| event.characters.iter()),
+            )
+            .filter(|_| self.avoid_npcs)
+            .filter(|character| !character.is_monster())
+            .map(|character| character.tile())
+            .flat_map(|tile| {
+                let npc_tile =
+                    self.avoid_npcs.then(|| (tile, TileCosts::blocked()));
+                let npc_region = tile.iter_nearby().map(|adj| {
+                    (
+                        adj,
+                        TileCosts {
+                            cost: self.npc_proximity_cost,
+                            chairable: true,
+                            stand_up_target: true,
+                        },
+                    )
+                });
+                npc_tile.into_iter().chain(npc_region)
+            });
+
+        // Handle tiles that may be passable, but with an additional
+        // movement cost.
+        let iter_clumps = loc.resource_clumps.iter().flat_map(|clump| {
+            let cost = match &clump.kind {
+                ResourceClumpKind::Stump => self.clear_stumps,
+                ResourceClumpKind::Boulder => self.clear_boulders,
+                ResourceClumpKind::MineBoulder => self.clear_mine_boulders,
+                _ => None,
+            };
+            clump.shape.iter_points().map(move |tile| {
+                (
+                    tile,
+                    TileCosts {
+                        cost,
+                        chairable: true,
+                        stand_up_target: true,
+                    },
+                )
+            })
+        });
+
+        let iter_obj = loc.objects.iter().map(|obj| {
+            let cost = match &obj.kind {
+                ObjectKind::Stone(_) => self.clear_stone,
+                ObjectKind::Wood => self.clear_wood,
+                ObjectKind::Fiber | ObjectKind::MineBarrel => {
+                    self.clear_breakables
+                }
+                ObjectKind::Tree(tree) if tree.growth_stage > 0 => {
+                    self.clear_trees
+                }
+                ObjectKind::Grass => Some(self.grass_penalty),
+
+                ObjectKind::CraftingMachine(_)
+                | ObjectKind::Sprinkler(_)
+                | ObjectKind::Scarecrow => self.clear_craftables,
+
+                other if other.is_walkable(statics) => {
+                    // Can walk on this tile without penalty (e.g. a
+                    // rug on the floor)
+                    Some(0)
+                }
+                other if other.is_forage() => self.clear_forage,
+                _ => None,
+            };
+
+            (
+                obj.tile,
+                TileCosts {
+                    cost,
+                    chairable: true,
+                    stand_up_target: true,
+                },
+            )
+        });
+
+        let iter_no_stand_up = {
+            let iter_warps = loc
+                .warps
+                .iter()
+                .filter(|warp| matches!(warp.kind, WarpKind::Automatic))
+                .map(|warp| warp.location)
+                .flat_map(|tile| {
+                    Direction::VALUES
+                        .into_iter()
+                        .map(|dir| dir.offset())
+                        .chain([Vector::zero()])
+                        .map(move |offset| tile + offset)
+                });
+            let iter_obstructed = loc.iter_obstructed_tiles(statics);
+
+            std::iter::empty()
+                .chain(iter_warps)
+                .chain(iter_obstructed)
+                .map(|tile| {
+                    (
+                        tile,
+                        TileCosts {
+                            cost: Some(0),
+                            chairable: false,
+                            stand_up_target: false,
+                        },
+                    )
+                })
+        };
+
+        let iter_no_chair = {
+            let no_furniture = loc.no_furniture.iter_true();
+            let near_buildings = loc.buildings.iter().flat_map(|building| {
+                let below_farmhouse_door = (building.kind == "Farmhouse")
+                    .then(|| building.shape.top_left + Vector::new(5, 5));
+                building.shape.iter_points().chain(below_farmhouse_door)
+            });
+            let iter_obj = loc
+                .objects
+                .iter()
+                .filter(|obj| match &obj.kind {
+                    ObjectKind::ArtifactSpot | ObjectKind::SeedSpot => true,
+                    ObjectKind::HoeDirt(dirt) => dirt.crop.is_some(),
+                    ObjectKind::Tree(_) => true,
+                    _ => false,
+                })
+                .map(|obj| obj.tile);
+            std::iter::empty()
+                .chain(no_furniture)
+                .chain(near_buildings)
+                .chain(iter_obj)
+                .map(|tile| {
+                    (
+                        tile,
+                        TileCosts {
+                            cost: Some(0),
+                            chairable: false,
+                            stand_up_target: true,
+                        },
+                    )
+                })
+        };
+
+        std::iter::empty()
+            .chain(iter_unwalkable)
+            .chain(iter_clumps)
+            .chain(iter_obj)
+            .chain(iter_npcs)
+            .chain(iter_no_stand_up)
+            .chain(iter_no_chair)
+    }
+
+    fn tile_costs(
+        &self,
+        location: &Location,
+        statics: &StaticState,
+    ) -> TileMap<TileCosts> {
+        // Collect all the tile costs into a single TileMap
+        let mut map = location.blocked.map(|_| TileCosts::open());
+
+        self.movement_cost_component(location, statics).for_each(
+            |(tile, component)| {
+                if let Some(details) = map.get_mut(tile) {
+                    details.cost = match (details.cost, component.cost) {
+                        (None, _) | (_, None) => None,
+                        (Some(a), Some(b)) => {
+                            // Add the two costs together, as some objects can
+                            // coexist on the same tile.  For example, a stone
+                            // that has grass underneath it.
+                            Some(a + b)
+                        }
+                    };
+
+                    details.stand_up_target =
+                        details.stand_up_target && component.stand_up_target;
+                    details.chairable =
+                        details.chairable && component.chairable;
+                }
+            },
+        );
+
+        map
+    }
+}
+
+impl TileCosts {
     fn blocked() -> Self {
         Self {
             cost: None,
             chairable: false,
-            walkable: false,
+            stand_up_target: false,
+        }
+    }
+
+    fn open() -> Self {
+        Self {
+            cost: Some(0),
+            chairable: true,
+            stand_up_target: true,
         }
     }
 }
 
-impl MovementCost {
+impl LocalMovement {
     pub fn walkable(&self) -> TileMap<bool> {
         self.map.map(|details| details.cost.is_some())
     }
@@ -837,7 +935,7 @@ impl MovementCost {
                         // The player may walk through this tile.
                         reachable[adj] = true;
                         to_visit.push(adj);
-                    } else if self.include_border {
+                    } else if self.movement_rules.include_border {
                         // The player may interact with this tile, but
                         // may not walk through it.
                         reachable[adj] = true;
@@ -909,7 +1007,7 @@ impl MovementCost {
 
             let iter_dir = Direction::iter()
                 .filter(|_| visiting.should_propagate)
-                .filter(|dir| match self.kind {
+                .filter(|dir| match self.movement_rules.kind {
                     MovementKind::Cardinal => dir.is_cardinal(),
                     _ => true,
                 });
@@ -934,7 +1032,9 @@ impl MovementCost {
                         && check_tile(tile + Vector::new(offset.right, 0))
                 };
 
-                if !(is_valid_path || (self.include_border && !is_walkable)) {
+                if !(is_valid_path
+                    || (self.movement_rules.include_border && !is_walkable))
+                {
                     // The player may not move to this tile, and we
                     // are looking for locations where the player may
                     // stand, not places where the player can reach
@@ -996,212 +1096,21 @@ impl MovementCost {
         initial_or_goal: impl TileSet,
         search_dir: SearchDirection,
     ) -> impl Iterator<Item = DijkstraEntry> {
-        let mut finished: TileMap<bool> = self.map.map(|_| false);
-
-        let mut to_visit = std::collections::BTreeSet::<DijkstraEntry>::new();
-        for tile in initial_or_goal.iter() {
-            to_visit.insert(DijkstraEntry {
-                dist: 0,
-                tile,
-                step: None,
-                should_propagate: true,
-            });
+        IterDijkstra {
+            finished: self.map.map(|_| false),
+            to_visit: initial_or_goal
+                .iter()
+                .map(|tile| DijkstraEntry {
+                    dist: 0,
+                    tile,
+                    step: None,
+                    should_propagate: true,
+                })
+                .collect(),
+            costs: self.map,
+            movement_rules: self.movement_rules,
+            search_dir,
         }
-
-        std::iter::from_fn(move || -> Option<DijkstraEntry> {
-            loop {
-                let entry = to_visit.pop_first()?;
-
-                if finished.in_bounds(entry.tile) {
-                    if finished[entry.tile] {
-                        continue;
-                    } else {
-                        finished[entry.tile] = true;
-                    }
-                }
-
-                let iter_walking = Direction::iter()
-                    .filter(|dir| match self.kind {
-                        MovementKind::Cardinal => dir.is_cardinal(),
-                        _ => true,
-                    })
-                    .filter(|_| entry.should_propagate)
-                    .filter(|dir| finished.is_unset(entry.tile + dir.offset()))
-                    .filter(|dir| {
-                        let offset = dir.offset();
-
-                        let check_tile = |tile: Vector<isize>| -> bool {
-                            self.map
-                                .get(tile)
-                                .and_then(|details| details.cost)
-                                .is_some()
-                        };
-
-                        let is_walkable = check_tile(entry.tile + offset);
-                        let is_accessible = is_walkable
-                            && (dir.is_cardinal()
-                                || (check_tile(
-                                    entry.tile + Vector::new(0, offset.down),
-                                ) && check_tile(
-                                    entry.tile + Vector::new(offset.right, 0),
-                                )));
-                        is_accessible || (self.include_border && !is_walkable)
-                    })
-                    .map(|dir| {
-                        let new_tile = entry.tile + dir.offset();
-
-                        let tile_dist =
-                            if dir.is_cardinal() { 1000 } else { 1414 };
-                        let opt_additional_cost = self
-                            .map
-                            .get(new_tile)
-                            .and_then(|details| details.cost);
-                        let additional_cost = opt_additional_cost.unwrap_or(0);
-
-                        let new_dist = entry.dist + tile_dist + additional_cost;
-
-                        let step = PathStep {
-                            chair_jump: None,
-                            walk_dir: match search_dir {
-                                SearchDirection::Forward => dir,
-                                SearchDirection::Reverse => dir.opposite(),
-                            },
-                        };
-
-                        DijkstraEntry {
-                            dist: new_dist,
-                            tile: new_tile,
-                            step: Some(step),
-                            should_propagate: opt_additional_cost.is_some(),
-                        }
-                    });
-
-                let iter_chair_jump = Direction::VALUES
-                    .into_iter()
-                    .cartesian_product(CardinalDirection::VALUES)
-                    .filter(|_| matches!(self.kind, MovementKind::ChairJump))
-                    .filter(|(sit_down_dir, stand_up_dir)| {
-                        sit_down_dir.opposite() != *stand_up_dir
-                    })
-                    .map(|(sit_down_dir, stand_up_dir)| {
-                        let (chair_tile, next_tile) = match search_dir {
-                            SearchDirection::Forward => {
-                                let initial_tile = entry.tile;
-                                let chair_tile =
-                                    initial_tile + sit_down_dir.offset();
-                                let stand_up_tile =
-                                    chair_tile + stand_up_dir.offset();
-                                (chair_tile, stand_up_tile)
-                            }
-                            SearchDirection::Reverse => {
-                                let stand_up_tile = entry.tile;
-                                let chair_tile =
-                                    stand_up_tile - stand_up_dir.offset();
-                                let initial_tile =
-                                    chair_tile - sit_down_dir.offset();
-                                (chair_tile, initial_tile)
-                            }
-                        };
-                        let chair_jump = ChairJump {
-                            chair_tile,
-                            facing: stand_up_dir,
-                        };
-                        let step = PathStep {
-                            chair_jump: Some(chair_jump),
-                            walk_dir: sit_down_dir,
-                        };
-                        let tile_dist = match sit_down_dir {
-                            Direction::North
-                            | Direction::East
-                            | Direction::South
-                            | Direction::West => {
-                                // Best case scenario, can just move
-                                // in a straight line.
-                                100
-                            }
-
-                            Direction::NorthWest | Direction::NorthEast => {
-                                // When jumping out of a chair, the
-                                // player is centered in the stand-up
-                                // tile along the X axis, but is along
-                                // the top of the tile in Y.
-                                // Therefore, can immediately start a
-                                // NW/NE chair jump without any
-                                // movement in-between.
-                                //
-                                // But it would be silly to going left
-                                // and right, so giving it just a
-                                // little deprioritization relative to
-                                // cardinal directions.
-                                105
-                            }
-                            Direction::SouthWest | Direction::SouthEast => {
-                                // However, a chair-jump going SW/SE
-                                // requires first walking in that
-                                // direction.  Therefore, to avoid
-                                // these unless extra useful.
-                                150
-                            }
-                        };
-
-                        let additional_cost: u64 = [chair_tile, next_tile]
-                            .into_iter()
-                            .filter_map(|tile| self.map.get(tile))
-                            .filter_map(|details| details.cost)
-                            .sum();
-
-                        let new_dist = entry.dist + tile_dist + additional_cost;
-                        DijkstraEntry {
-                            tile: next_tile,
-                            dist: new_dist,
-                            step: Some(step),
-                            should_propagate: true,
-                        }
-                    })
-                    .filter(|next| {
-                        self.map
-                            .get(next.tile)
-                            .and_then(|details| details.cost)
-                            .is_some()
-                    })
-                    .filter(|next| {
-                        let chair_jump = next
-                            .step
-                            .and_then(|step| step.chair_jump)
-                            .expect("Constructed as chair jump");
-
-                        let can_place_chair = self
-                            .map
-                            .get(chair_jump.chair_tile)
-                            .map(|details| details.chairable)
-                            .unwrap_or(false);
-
-                        let can_stand_up = self
-                            .map
-                            .get(
-                                chair_jump.chair_tile
-                                    + chair_jump.facing.offset(),
-                            )
-                            .map(|details| details.walkable)
-                            .unwrap_or(false);
-
-                        can_place_chair && can_stand_up
-                    });
-
-                std::iter::empty()
-                    .chain(iter_walking)
-                    .chain(iter_chair_jump)
-                    .for_each(|entry| {
-                        to_visit.insert(entry);
-                    });
-
-                if !finished.in_bounds(entry.tile) {
-                    continue;
-                }
-
-                break Some(entry);
-            }
-        })
     }
 
     pub fn iter_dijkstra(
@@ -1211,6 +1120,204 @@ impl MovementCost {
     ) -> impl Iterator<Item = (Vector<isize>, u64)> {
         self.iter_dijkstra_entries(tiles, iter_dir)
             .map(|entry| (entry.tile, entry.dist))
+    }
+}
+
+impl Iterator for IterDijkstra {
+    type Item = DijkstraEntry;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let entry = self.to_visit.pop_first()?;
+
+            if self.finished.in_bounds(entry.tile) {
+                if self.finished[entry.tile] {
+                    continue;
+                } else {
+                    self.finished[entry.tile] = true;
+                }
+            }
+
+            let iter_walking = Direction::iter()
+                .filter(|dir| match self.movement_rules.kind {
+                    MovementKind::Cardinal => dir.is_cardinal(),
+                    _ => true,
+                })
+                .filter(|_| entry.should_propagate)
+                .filter(|dir| self.finished.is_unset(entry.tile + dir.offset()))
+                .filter(|dir| {
+                    let offset = dir.offset();
+
+                    let check_tile = |tile: Vector<isize>| -> bool {
+                        self.costs
+                            .get(tile)
+                            .and_then(|details| details.cost)
+                            .is_some()
+                    };
+
+                    let is_walkable = check_tile(entry.tile + offset);
+                    let is_accessible = is_walkable
+                        && (dir.is_cardinal()
+                            || (check_tile(
+                                entry.tile + Vector::new(0, offset.down),
+                            ) && check_tile(
+                                entry.tile + Vector::new(offset.right, 0),
+                            )));
+                    is_accessible
+                        || (self.movement_rules.include_border && !is_walkable)
+                })
+                .map(|dir| {
+                    let new_tile = entry.tile + dir.offset();
+
+                    let tile_dist = if dir.is_cardinal() { 1000 } else { 1414 };
+                    let opt_additional_cost = self
+                        .costs
+                        .get(new_tile)
+                        .and_then(|details| details.cost);
+                    let additional_cost = opt_additional_cost.unwrap_or(0);
+
+                    let new_dist = entry.dist + tile_dist + additional_cost;
+
+                    let step = PathStep {
+                        chair_jump: None,
+                        walk_dir: match self.search_dir {
+                            SearchDirection::Forward => dir,
+                            SearchDirection::Reverse => dir.opposite(),
+                        },
+                    };
+
+                    DijkstraEntry {
+                        dist: new_dist,
+                        tile: new_tile,
+                        step: Some(step),
+                        should_propagate: opt_additional_cost.is_some(),
+                    }
+                });
+
+            let iter_chair_jump = Direction::VALUES
+                .into_iter()
+                .cartesian_product(CardinalDirection::VALUES)
+                .filter(|_| {
+                    matches!(self.movement_rules.kind, MovementKind::ChairJump)
+                })
+                .filter(|(sit_down_dir, stand_up_dir)| {
+                    sit_down_dir.opposite() != *stand_up_dir
+                })
+                .map(|(sit_down_dir, stand_up_dir)| {
+                    let (chair_tile, next_tile) = match self.search_dir {
+                        SearchDirection::Forward => {
+                            let initial_tile = entry.tile;
+                            let chair_tile =
+                                initial_tile + sit_down_dir.offset();
+                            let stand_up_tile =
+                                chair_tile + stand_up_dir.offset();
+                            (chair_tile, stand_up_tile)
+                        }
+                        SearchDirection::Reverse => {
+                            let stand_up_tile = entry.tile;
+                            let chair_tile =
+                                stand_up_tile - stand_up_dir.offset();
+                            let initial_tile =
+                                chair_tile - sit_down_dir.offset();
+                            (chair_tile, initial_tile)
+                        }
+                    };
+                    let chair_jump = ChairJump {
+                        chair_tile,
+                        facing: stand_up_dir,
+                    };
+                    let step = PathStep {
+                        chair_jump: Some(chair_jump),
+                        walk_dir: sit_down_dir,
+                    };
+                    let tile_dist = match sit_down_dir {
+                        Direction::North
+                        | Direction::East
+                        | Direction::South
+                        | Direction::West => {
+                            // Best case scenario, can just move
+                            // in a straight line.
+                            100
+                        }
+
+                        Direction::NorthWest | Direction::NorthEast => {
+                            // When jumping out of a chair, the
+                            // player is centered in the stand-up
+                            // tile along the X axis, but is along
+                            // the top of the tile in Y.
+                            // Therefore, can immediately start a
+                            // NW/NE chair jump without any
+                            // movement in-between.
+                            //
+                            // But it would be silly to going left
+                            // and right, so giving it just a
+                            // little deprioritization relative to
+                            // cardinal directions.
+                            105
+                        }
+                        Direction::SouthWest | Direction::SouthEast => {
+                            // However, a chair-jump going SW/SE
+                            // requires first walking in that
+                            // direction.  Therefore, to avoid
+                            // these unless extra useful.
+                            150
+                        }
+                    };
+
+                    let additional_cost: u64 = [chair_tile, next_tile]
+                        .into_iter()
+                        .filter_map(|tile| self.costs.get(tile))
+                        .filter_map(|details| details.cost)
+                        .sum();
+
+                    let new_dist = entry.dist + tile_dist + additional_cost;
+                    DijkstraEntry {
+                        tile: next_tile,
+                        dist: new_dist,
+                        step: Some(step),
+                        should_propagate: true,
+                    }
+                })
+                .filter(|next| {
+                    self.costs
+                        .get(next.tile)
+                        .and_then(|details| details.cost)
+                        .is_some()
+                })
+                .filter(|next| {
+                    let chair_jump = next
+                        .step
+                        .and_then(|step| step.chair_jump)
+                        .expect("Constructed as chair jump");
+
+                    let can_place_chair = self
+                        .costs
+                        .get(chair_jump.chair_tile)
+                        .map(|details| details.chairable)
+                        .unwrap_or(false);
+
+                    let can_stand_up = self
+                        .costs
+                        .get(chair_jump.chair_tile + chair_jump.facing.offset())
+                        .map(|details| details.stand_up_target)
+                        .unwrap_or(false);
+
+                    can_place_chair && can_stand_up
+                });
+
+            std::iter::empty()
+                .chain(iter_walking)
+                .chain(iter_chair_jump)
+                .for_each(|entry| {
+                    self.to_visit.insert(entry);
+                });
+
+            if !self.finished.in_bounds(entry.tile) {
+                continue;
+            }
+
+            break Some(entry);
+        }
     }
 }
 
