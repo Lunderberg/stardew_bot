@@ -117,25 +117,33 @@ pub enum MovementKind {
     ChairJump,
 }
 
-#[derive(Debug, Clone)]
-pub struct MovementCost {
+#[derive(Debug, Clone, Copy)]
+struct TileDetails {
     /// Additional traversal costs for the tile.  Should be relative
     /// to the cost of walking across a single tile, which is defined
     /// to be 1000.
     ///
     /// If `None`, the tile will be used for the path.
-    pub map: TileMap<Option<u64>>,
+    cost: Option<u64>,
 
     /// True if a chair can be placed down on the tile, false
     /// otherwise.
-    pub chairable: TileMap<bool>,
+    chairable: bool,
 
     /// True if the tile can be walked on.  Used to determine
     /// valid exit locations when standing up from a chair.
-    pub walkable: TileMap<bool>,
+    walkable: bool,
+}
+
+#[derive(Debug, Clone)]
+struct MovementCost {
+    /// Per-tile information relevant to pathfinding.  Determines
+    /// which movement options can legally be used, and whether
+    /// passing through the tile should be penalized.
+    map: TileMap<TileDetails>,
 
     /// The allowed movement types for the player to make.
-    pub kind: MovementKind,
+    kind: MovementKind,
 
     /// If true, results will allow the final tile of a path to be on
     /// an unreachable tile.  If false, the final tile of a path must
@@ -145,7 +153,7 @@ pub struct MovementCost {
     /// a tool may be used, where the player only needs to stand next
     /// to the final tile.  Excluding the border is useful when
     /// identifying tiles on which the player may stand.
-    pub include_border: bool,
+    include_border: bool,
 }
 
 /// Movement that may be taken by the bot as part of pathfinding
@@ -405,7 +413,7 @@ impl<'a> Pathfinding<'a> {
     /// `None`, then that tile is impassable.
     fn movement_cost_component(
         &self,
-    ) -> impl Iterator<Item = (Vector<isize>, Option<u64>)> + '_ {
+    ) -> impl Iterator<Item = (Vector<isize>, TileDetails)> + '_ {
         let loc = &self.location;
 
         // Handle tiles that are not passable, even with an additional
@@ -431,7 +439,7 @@ impl<'a> Pathfinding<'a> {
             .chain(iter_bush)
             .chain(iter_furniture)
             .chain(iter_buildings)
-            .map(|tile| (tile, None));
+            .map(|tile| (tile, TileDetails::blocked()));
 
         let iter_npcs = loc
             .characters
@@ -445,27 +453,44 @@ impl<'a> Pathfinding<'a> {
             .filter(|character| !character.is_monster())
             .map(|character| character.tile())
             .flat_map(|tile| {
-                let npc_tile = self.avoid_npcs.then(|| (tile, None));
-                let npc_region = tile
-                    .iter_nearby()
-                    .map(|adj| (adj, self.npc_proximity_cost));
+                let npc_tile =
+                    self.avoid_npcs.then(|| (tile, TileDetails::blocked()));
+                let npc_region = tile.iter_nearby().map(|adj| {
+                    (
+                        adj,
+                        TileDetails {
+                            cost: self.npc_proximity_cost,
+                            chairable: true,
+                            walkable: true,
+                        },
+                    )
+                });
                 npc_tile.into_iter().chain(npc_region)
             });
 
         // Handle tiles that may be passable, but with an additional
         // movement cost.
         let iter_clumps = loc.resource_clumps.iter().flat_map(|clump| {
-            let opt_cost = match &clump.kind {
+            let cost = match &clump.kind {
                 ResourceClumpKind::Stump => self.clear_stumps,
                 ResourceClumpKind::Boulder => self.clear_boulders,
                 ResourceClumpKind::MineBoulder => self.clear_mine_boulders,
                 _ => None,
             };
-            clump.shape.iter_points().map(move |tile| (tile, opt_cost))
+            clump.shape.iter_points().map(move |tile| {
+                (
+                    tile,
+                    TileDetails {
+                        cost,
+                        chairable: true,
+                        walkable: true,
+                    },
+                )
+            })
         });
 
-        let iter_obj = loc.objects.iter().filter_map(|obj| {
-            let opt_cost = match &obj.kind {
+        let iter_obj = loc.objects.iter().map(|obj| {
+            let cost = match &obj.kind {
                 ObjectKind::Stone(_) => self.clear_stone,
                 ObjectKind::Wood => self.clear_wood,
                 ObjectKind::Fiber | ObjectKind::MineBarrel => {
@@ -483,71 +508,118 @@ impl<'a> Pathfinding<'a> {
                 other if other.is_walkable(self.statics) => {
                     // Can walk on this tile without penalty (e.g. a
                     // rug on the floor)
-                    return None;
+                    Some(0)
                 }
                 other if other.is_forage() => self.clear_forage,
                 _ => None,
             };
 
-            Some((obj.tile, opt_cost))
+            (
+                obj.tile,
+                TileDetails {
+                    cost,
+                    chairable: true,
+                    walkable: true,
+                },
+            )
         });
+
+        let iter_no_stand_up = {
+            let iter_warps = loc
+                .warps
+                .iter()
+                .filter(|warp| matches!(warp.kind, WarpKind::Automatic))
+                .map(|warp| warp.location)
+                .flat_map(|tile| {
+                    Direction::VALUES
+                        .into_iter()
+                        .map(|dir| dir.offset())
+                        .chain([Vector::zero()])
+                        .map(move |offset| tile + offset)
+                });
+            let iter_obstructed = loc.iter_obstructed_tiles(&self.statics);
+
+            std::iter::empty()
+                .chain(iter_warps)
+                .chain(iter_obstructed)
+                .map(|tile| {
+                    (
+                        tile,
+                        TileDetails {
+                            cost: Some(0),
+                            chairable: false,
+                            walkable: false,
+                        },
+                    )
+                })
+        };
+
+        let iter_no_chair = {
+            let no_furniture = loc.no_furniture.iter_true();
+            let near_buildings = loc.buildings.iter().flat_map(|building| {
+                let below_farmhouse_door = (building.kind == "Farmhouse")
+                    .then(|| building.shape.top_left + Vector::new(5, 5));
+                building.shape.iter_points().chain(below_farmhouse_door)
+            });
+            let iter_obj = loc
+                .objects
+                .iter()
+                .filter(|obj| match &obj.kind {
+                    ObjectKind::ArtifactSpot | ObjectKind::SeedSpot => true,
+                    ObjectKind::HoeDirt(dirt) => dirt.crop.is_some(),
+                    ObjectKind::Tree(_) => true,
+                    _ => false,
+                })
+                .map(|obj| obj.tile);
+            std::iter::empty()
+                .chain(no_furniture)
+                .chain(near_buildings)
+                .chain(iter_obj)
+                .map(|tile| {
+                    (
+                        tile,
+                        TileDetails {
+                            cost: Some(0),
+                            chairable: false,
+                            walkable: true,
+                        },
+                    )
+                })
+        };
 
         std::iter::empty()
             .chain(iter_unwalkable)
             .chain(iter_clumps)
             .chain(iter_obj)
             .chain(iter_npcs)
+            .chain(iter_no_stand_up)
+            .chain(iter_no_chair)
     }
 
     fn movement_cost(&self) -> MovementCost {
-        let map = self.raw_movement_cost();
+        // Collect all the tile costs into a single TileMap
+        let mut map = self.location.blocked.map(|_| TileDetails {
+            cost: Some(0),
+            chairable: true,
+            walkable: true,
+        });
 
-        let mut walkable = self.location.blocked.map(|&b| !b);
-        self.location
-            .iter_obstructed_tiles(&self.statics)
-            .chain(
-                self.location
-                    .warps
-                    .iter()
-                    .filter(|warp| matches!(warp.kind, WarpKind::Automatic))
-                    .map(|warp| warp.location)
-                    .flat_map(|tile| {
-                        Direction::VALUES
-                            .into_iter()
-                            .map(|dir| dir.offset())
-                            .chain([Vector::zero()])
-                            .map(move |offset| tile + offset)
-                    }),
-            )
-            .for_each(|tile| {
-                if let Some(allows_stand_up) = walkable.get_mut(tile) {
-                    *allows_stand_up = false;
-                }
-            });
+        self.movement_cost_component()
+            .for_each(|(tile, component)| {
+                if let Some(details) = map.get_mut(tile) {
+                    details.cost = match (details.cost, component.cost) {
+                        (None, _) | (_, None) => None,
+                        (Some(a), Some(b)) => {
+                            // Add the two costs together, as some objects can
+                            // coexist on the same tile.  For example, a stone
+                            // that has grass underneath it.
+                            Some(a + b)
+                        }
+                    };
 
-        let mut chairable = walkable.clone();
-        std::iter::empty()
-            .chain(self.location.no_furniture.iter_true())
-            .chain(self.location.buildings.iter().flat_map(|building| {
-                let below_farmhouse_door = (building.kind == "Farmhouse")
-                    .then(|| building.shape.top_left + Vector::new(5, 5));
-                building.shape.iter_points().chain(below_farmhouse_door)
-            }))
-            .chain(
-                self.location
-                    .objects
-                    .iter()
-                    .filter(|obj| match &obj.kind {
-                        ObjectKind::ArtifactSpot | ObjectKind::SeedSpot => true,
-                        ObjectKind::HoeDirt(dirt) => dirt.crop.is_some(),
-                        ObjectKind::Tree(_) => true,
-                        _ => false,
-                    })
-                    .map(|obj| obj.tile),
-            )
-            .for_each(|tile| {
-                if let Some(allows_chair) = chairable.get_mut(tile) {
-                    *allows_chair = false;
+                    details.walkable = details.walkable && component.walkable;
+                    details.chairable =
+                        details.chairable && component.chairable;
                 }
             });
 
@@ -555,30 +627,7 @@ impl<'a> Pathfinding<'a> {
             map,
             kind: self.kind,
             include_border: self.include_border,
-            walkable,
-            chairable,
         }
-    }
-
-    fn raw_movement_cost(&self) -> TileMap<Option<u64>> {
-        // Collect all the tile costs into a single TileMap
-        let mut map = self.location.blocked.map(|_| Some(0));
-
-        self.movement_cost_component().for_each(|(tile, opt_cost)| {
-            if map.in_bounds(tile) {
-                map[tile] = match (map[tile], opt_cost) {
-                    (None, _) | (_, None) => None,
-                    (Some(a), Some(b)) => {
-                        // Add the two costs together, as some objects can
-                        // coexist on the same tile.  For example, a stone
-                        // that has grass underneath it.
-                        Some(a + b)
-                    }
-                }
-            };
-        });
-
-        map
     }
 
     /// Check if a single tile is walkable.  If checking several
@@ -589,7 +638,7 @@ impl<'a> Pathfinding<'a> {
             && self
                 .movement_cost_component()
                 .filter(|(component_tile, _)| component_tile == &tile)
-                .all(|(_, opt_cost)| opt_cost.is_some())
+                .all(|(_, details)| details.cost.is_some())
     }
 
     pub fn walkable(&self) -> TileMap<bool> {
@@ -736,13 +785,23 @@ impl<'a> Pathfinding<'a> {
     }
 }
 
+impl TileDetails {
+    fn blocked() -> Self {
+        Self {
+            cost: None,
+            chairable: false,
+            walkable: false,
+        }
+    }
+}
+
 impl MovementCost {
     pub fn walkable(&self) -> TileMap<bool> {
-        self.map.map(|opt_cost| opt_cost.is_some())
+        self.map.map(|details| details.cost.is_some())
     }
 
     pub fn clear(&self) -> TileMap<bool> {
-        self.map.map(|opt_cost| opt_cost == &Some(0))
+        self.map.map(|details| details.cost == Some(0))
     }
 
     pub fn reachable(&self, initial: Vector<isize>) -> TileMap<bool> {
@@ -760,7 +819,13 @@ impl MovementCost {
             // approximation for now.
             for dir in Direction::iter() {
                 let adj = tile + dir.offset();
-                if !dir.is_cardinal() && !self.chairable.is_set(adj) {
+                if !dir.is_cardinal()
+                    && !self
+                        .map
+                        .get(adj)
+                        .map(|details| details.chairable)
+                        .unwrap_or(false)
+                {
                     // But if we're moving diagonally, at least make
                     // sure that the diagonal movement allows chair
                     // placement.
@@ -790,10 +855,8 @@ impl MovementCost {
         goal: impl TileSet + Copy,
         room_name: &str,
     ) -> Result<Vec<Vector<isize>>, Error> {
-        let cost_map = &self.map;
-
         let mut best: TileMap<Option<(u64, Option<Direction>)>> =
-            TileMap::empty(cost_map.width() + 2, cost_map.height() + 2);
+            TileMap::empty(self.map.width() + 2, self.map.height() + 2);
 
         let get_heuristic = |tile: Vector<isize>| -> u64 {
             goal.iter()
@@ -855,13 +918,20 @@ impl MovementCost {
                 let offset = dir.offset();
                 let new_tile = tile + offset;
 
-                let is_walkable = cost_map.is_some(new_tile);
+                let check_tile = |tile: Vector<isize>| -> bool {
+                    self.map
+                        .get(tile)
+                        .and_then(|details| details.cost)
+                        .is_some()
+                };
+
+                let is_walkable = check_tile(new_tile);
                 let is_valid_path = if dir.is_cardinal() {
                     is_walkable
                 } else {
                     is_walkable
-                        && cost_map.is_some(tile + Vector::new(0, offset.down))
-                        && cost_map.is_some(tile + Vector::new(offset.right, 0))
+                        && check_tile(tile + Vector::new(0, offset.down))
+                        && check_tile(tile + Vector::new(offset.right, 0))
                 };
 
                 if !(is_valid_path || (self.include_border && !is_walkable)) {
@@ -874,8 +944,9 @@ impl MovementCost {
                 }
 
                 let tile_dist = if dir.is_cardinal() { 1000 } else { 1414 };
-                let additional_cost =
-                    cost_map.get(new_tile).copied().flatten().unwrap_or(0);
+                let opt_additional_cost =
+                    self.map.get(new_tile).and_then(|details| details.cost);
+                let additional_cost = opt_additional_cost.unwrap_or(0);
 
                 let new_dist = visiting.dist + tile_dist + additional_cost;
                 let new_heuristic = get_heuristic(new_tile);
@@ -959,12 +1030,19 @@ impl MovementCost {
                     .filter(|dir| {
                         let offset = dir.offset();
 
-                        let is_walkable = self.map.is_some(entry.tile + offset);
+                        let check_tile = |tile: Vector<isize>| -> bool {
+                            self.map
+                                .get(tile)
+                                .and_then(|details| details.cost)
+                                .is_some()
+                        };
+
+                        let is_walkable = check_tile(entry.tile + offset);
                         let is_accessible = is_walkable
                             && (dir.is_cardinal()
-                                || (self.map.is_some(
+                                || (check_tile(
                                     entry.tile + Vector::new(0, offset.down),
-                                ) && self.map.is_some(
+                                ) && check_tile(
                                     entry.tile + Vector::new(offset.right, 0),
                                 )));
                         is_accessible || (self.include_border && !is_walkable)
@@ -974,8 +1052,12 @@ impl MovementCost {
 
                         let tile_dist =
                             if dir.is_cardinal() { 1000 } else { 1414 };
-                        let additional_cost =
-                            self.map.get_opt(new_tile).cloned().unwrap_or(0);
+                        let opt_additional_cost = self
+                            .map
+                            .get(new_tile)
+                            .and_then(|details| details.cost);
+                        let additional_cost = opt_additional_cost.unwrap_or(0);
+
                         let new_dist = entry.dist + tile_dist + additional_cost;
 
                         let step = PathStep {
@@ -990,7 +1072,7 @@ impl MovementCost {
                             dist: new_dist,
                             tile: new_tile,
                             step: Some(step),
-                            should_propagate: self.map.is_some(new_tile),
+                            should_propagate: opt_additional_cost.is_some(),
                         }
                     });
 
@@ -1064,8 +1146,8 @@ impl MovementCost {
 
                         let additional_cost: u64 = [chair_tile, next_tile]
                             .into_iter()
-                            .filter_map(|tile| self.map.get_opt(tile))
-                            .cloned()
+                            .filter_map(|tile| self.map.get(tile))
+                            .filter_map(|details| details.cost)
                             .sum();
 
                         let new_dist = entry.dist + tile_dist + additional_cost;
@@ -1076,16 +1158,34 @@ impl MovementCost {
                             should_propagate: true,
                         }
                     })
-                    .filter(|next| self.map.is_some(next.tile))
+                    .filter(|next| {
+                        self.map
+                            .get(next.tile)
+                            .and_then(|details| details.cost)
+                            .is_some()
+                    })
                     .filter(|next| {
                         let chair_jump = next
                             .step
                             .and_then(|step| step.chair_jump)
                             .expect("Constructed as chair jump");
 
-                        self.walkable.is_set(
-                            chair_jump.chair_tile + chair_jump.facing.offset(),
-                        ) && self.chairable.is_set(chair_jump.chair_tile)
+                        let can_place_chair = self
+                            .map
+                            .get(chair_jump.chair_tile)
+                            .map(|details| details.chairable)
+                            .unwrap_or(false);
+
+                        let can_stand_up = self
+                            .map
+                            .get(
+                                chair_jump.chair_tile
+                                    + chair_jump.facing.offset(),
+                            )
+                            .map(|details| details.walkable)
+                            .unwrap_or(false);
+
+                        can_place_chair && can_stand_up
                     });
 
                 std::iter::empty()
