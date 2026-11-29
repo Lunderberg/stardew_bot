@@ -8,7 +8,7 @@ use crate::{
     ActivateTile, BuyFromMerchantGoal, CheckAllMail, DiscardItemGoal, Error,
     FishInBubbles, FishOnceGoal, GameStateExt as _, GoToRoomGoal,
     InventoryGoal, LoadUpFishingRod, LocationExt as _, MaintainStaminaGoal,
-    MovementGoal, OrganizeInventoryGoal, SellToMerchantGoal,
+    MovementGoal, OrganizeInventoryGoal, SellToMerchantGoal, ShipItemGoal,
     UpgradeFishingRodGoal, UpgradeToolGoal, UseItemOnTile, WaterCropsGoal,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
@@ -167,20 +167,16 @@ impl BotGoal for SecondDay {
             }
         }
 
-        let Some(bubbles) = FishInBubbles::choose_bubbles(
+        let opt_bubbles = FishInBubbles::choose_bubbles(
             game_state,
             ["Beach", "Mountain", "Forest", "Town"],
-        )?
-        else {
-            return Ok(BotGoalResult::InProgress);
-        };
-        let wait_time = bubbles.bubble_duration.start
-            - in_game_time.min(bubbles.bubble_duration.start);
-
-        let loc = game_state.get_room(&bubbles.bubble_room)?;
+        )?;
 
         if current_pole.id == ItemId::FIBERGLASS_ROD
-            && bubbles.bubble_room != player.room_name
+            && opt_bubbles
+                .as_ref()
+                .map(|bubbles| bubbles.bubble_room != player.room_name)
+                .unwrap_or(true)
         {
             let upgrade = UpgradeToolGoal::new(ItemId::PICKAXE);
             if !upgrade.is_completed(game_state)? {
@@ -191,10 +187,48 @@ impl BotGoal for SecondDay {
             }
         }
 
-        if wait_time > TimeDelta::from_minutes(20)
-            && player.inventory.num_empty_slots() < 5
-            || wait_time > TimeDelta::from_minutes(60)
-        {
+        let opt_wait_time = opt_bubbles.as_ref().map(|bubbles| {
+            bubbles.bubble_duration.start
+                - in_game_time.min(bubbles.bubble_duration.start)
+        });
+
+        let should_manage_inventory =
+            if current_pole.id != ItemId::FIBERGLASS_ROD {
+                false
+            } else if player.room_name == "Farm" {
+                true
+            } else if in_game_time >= Timestamp::new(2530) {
+                true
+            } else if let Some(wait_time) = opt_wait_time
+                && wait_time > TimeDelta::from_minutes(60)
+            {
+                player.inventory.num_empty_slots() < 10
+            } else if let Some(wait_time) = opt_wait_time
+                && wait_time > TimeDelta::from_minutes(20)
+            {
+                player.inventory.num_empty_slots() < 5
+            } else {
+                false
+            };
+        if should_manage_inventory {
+            let ship_items = ShipItemGoal::new(
+                player
+                    .inventory
+                    .iter_items()
+                    .filter(|item| match &item.category {
+                        Some(ItemCategory::Fish) => item
+                            .gp_per_stamina()
+                            .map(|ratio| ratio > 1.95)
+                            .unwrap_or(false),
+                        Some(ItemCategory::Gem) => true,
+                        _ => false,
+                    })
+                    .map(|item| item.clone().with_count(0)),
+            );
+            if !ship_items.is_completed(game_state) {
+                return Ok(ship_items.into());
+            }
+
             let store_excess = InventoryGoal::empty()
                 .stamina_recovery_slots(2)
                 .with_exactly([
@@ -206,6 +240,12 @@ impl BotGoal for SecondDay {
                 return Ok(store_excess.into());
             }
         }
+
+        let Some(bubbles) = opt_bubbles else {
+            return Ok(BotGoalResult::InProgress);
+        };
+
+        let loc = game_state.get_room(&bubbles.bubble_room)?;
 
         let movement =
             MovementGoal::new(loc.name.clone(), bubbles.player_tile.into())

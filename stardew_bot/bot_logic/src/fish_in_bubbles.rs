@@ -42,7 +42,7 @@ impl FishInBubbles {
     ) -> Result<Option<Self>, Error> {
         let options = rooms
             .into_iter()
-            .map(|name| Self::next_bubbles(game_state, name))
+            .map(|name| Self::iter_bubbles(game_state, name))
             .flatten_ok()
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -99,7 +99,7 @@ impl FishInBubbles {
                 let wait_time = bubbles.bubble_duration.start
                     - arrival_time.min(bubbles.bubble_duration.start);
 
-                if bubble_time < travel_time * 3 {
+                if bubble_time < travel_time * 2 {
                     return None;
                 }
 
@@ -116,10 +116,10 @@ impl FishInBubbles {
         Ok(opt_best)
     }
 
-    pub fn next_bubbles(
+    pub fn iter_bubbles(
         game_state: &GameState,
         bubble_room: impl Into<String>,
-    ) -> Result<Option<Self>, Error> {
+    ) -> Result<impl Iterator<Item = Self>, Error> {
         let bubble_room = bubble_room.into();
         let loc = game_state.get_room(&bubble_room)?;
         let player = &game_state.player;
@@ -135,11 +135,11 @@ impl FishInBubbles {
         let in_game_time = game_state.globals.in_game_time;
 
         let predictor = FishingBubblePredictor::new(game_state, &bubble_room)?;
-        let opt_bubbles = predictor
+        let iter_bubbles = predictor
             .predict()
             .into_iter()
-            .filter(|bubbles| in_game_time < bubbles.duration.end)
-            .find_map(move |bubbles| {
+            .filter(move |bubbles| in_game_time < bubbles.duration.end)
+            .filter_map(move |bubbles| {
                 let fishing_level = player.skills.fishing_level();
 
                 let opt_stand_on = iter_fish_in_bubbles_offset(fishing_level)
@@ -177,7 +177,7 @@ impl FishInBubbles {
                     target_bobber,
                 })
             });
-        Ok(opt_bubbles)
+        Ok(iter_bubbles)
     }
 }
 
