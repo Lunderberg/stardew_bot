@@ -10,7 +10,7 @@ use game_state::{
 
 use crate::{
     Error, GameAction, MovementGoal, Pathfinding, best_weapon,
-    bot_logic::ActionCollector,
+    bot_logic::ActionCollector, pathfinding::GlobalPathfinding,
 };
 
 pub trait GameStateExt {
@@ -49,6 +49,8 @@ pub trait GameStateExt {
     ) -> Result<HashMap<Vector<isize>, Option<ItemId>>, Error>;
 
     fn current_axe(&self) -> Result<Option<&ItemId>, Error>;
+
+    fn global_pathfinding(&self) -> GlobalPathfinding<'_>;
 }
 
 static RESERVED_FOR_GIFTS: LazyLock<[(ItemId, usize); 1]> =
@@ -242,6 +244,10 @@ impl GameStateExt for GameState {
                         || id == &ItemId::IRIDIUM_AXE
                 });
         Ok(opt_axe)
+    }
+
+    fn global_pathfinding(&self) -> GlobalPathfinding<'_> {
+        GlobalPathfinding::new(self)
     }
 }
 

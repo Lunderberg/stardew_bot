@@ -4,7 +4,6 @@ use game_state::{GameState, TimeDelta, Timestamp};
 use geometry::{CardinalDirection, Vector};
 
 use env_var_flag::env_var_flag;
-use iterator_extensions::ResultIteratorExt as _;
 use itertools::{Either, Itertools as _};
 
 use crate::{
@@ -41,26 +40,80 @@ impl FishInBubbles {
         game_state: &GameState,
         rooms: impl IntoIterator<Item: Into<String>>,
     ) -> Result<Option<Self>, Error> {
-        rooms
+        let options = rooms
             .into_iter()
             .map(|name| Self::next_bubbles(game_state, name))
             .flatten_ok()
-            .max_by_key_or_err(|bubbles| {
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut distances = options
+            .iter()
+            .map(|bubbles| -> Result<_, Error> {
+                let room_index = game_state
+                    .locations
+                    .iter()
+                    .position(|loc| loc.name == bubbles.bubble_room)
+                    .ok_or_else(|| {
+                        Error::UnknownRoom(bubbles.bubble_room.clone())
+                    })?;
+                let room_tile = (room_index, bubbles.player_tile);
+                Ok((room_tile, None))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for (room_tile, dist) in game_state
+            .global_pathfinding()
+            .allow_chair_jump()
+            .iter_dijkstra_forward(
+                &game_state.player.room_name,
+                game_state.player.tile(),
+            )?
+        {
+            if let Some((_, opt_dist)) = distances
+                .iter_mut()
+                .find(|(player_room_tile, _)| *player_room_tile == room_tile)
+            {
+                *opt_dist = Some(dist);
+                if distances.iter().all(|(_, opt_dist)| opt_dist.is_some()) {
+                    break;
+                }
+            }
+        }
+        let opt_best = options
+            .into_iter()
+            .zip(distances)
+            .filter_map(|(bubbles, (_, opt_dist))| Some((bubbles, opt_dist?)))
+            .filter_map(|(bubbles, dist)| {
                 let in_game_time = game_state.globals.in_game_time;
+
+                // Approximate time required to travel.
+                // Experimentally, a distance of 30000 pathfinding
+                // units (200-300 chair jumps) takes 40-50 in-game
+                // minutes.
+                let travel_time = TimeDelta::from_minutes((dist as i32) / 600);
+                let arrival_time = in_game_time + travel_time;
 
                 let in_same_room =
                     bubbles.bubble_room == game_state.player.room_name;
                 let bubble_time = bubbles.bubble_duration.end
-                    - in_game_time.max(bubbles.bubble_duration.start);
+                    - arrival_time.max(bubbles.bubble_duration.start);
                 let wait_time = bubbles.bubble_duration.start
-                    - in_game_time.min(bubbles.bubble_duration.start);
+                    - arrival_time.min(bubbles.bubble_duration.start);
 
-                // TODO: Include distance traveled in this metric.
-                (
-                    in_same_room && wait_time < TimeDelta::from_minutes(20),
-                    bubble_time - wait_time * 3,
-                )
+                if bubble_time < travel_time * 3 {
+                    return None;
+                }
+
+                Some((
+                    bubbles,
+                    (
+                        in_same_room && wait_time < TimeDelta::from_minutes(20),
+                        bubble_time - wait_time * 3 - travel_time * 5,
+                    ),
+                ))
             })
+            .max_by_key(|(_, metric)| *metric)
+            .map(|(bubbles, _)| bubbles);
+        Ok(opt_best)
     }
 
     pub fn next_bubbles(

@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
+
 use geometry::{CardinalDirection, Direction, TileSet, Vector};
 use itertools::Itertools as _;
 
 use crate::Error;
 use game_state::{
-    Location, ObjectKind, ResourceClumpKind, StaticState, TileMap, WarpKind,
+    GameState, Location, ObjectKind, ResourceClumpKind, StaticState, TileMap,
+    WarpKind,
 };
 
 #[derive(Debug, Clone)]
@@ -12,6 +15,19 @@ pub struct Pathfinding<'a> {
     location: &'a Location,
 
     /// The allowed movement types for the player to make.
+    movement_rules: MovementRules,
+
+    /// How per-tile movement costs should be computed.
+    cost_rules: TileCostRules,
+}
+
+pub struct GlobalPathfinding<'gs> {
+    /// The full game state.  Used to access location data (for object
+    /// presence) and static data (for crop trellis use) when
+    /// determining local movement costs.
+    game_state: &'gs GameState,
+
+    /// The movement rules to follow.
     movement_rules: MovementRules,
 
     /// How per-tile movement costs should be computed.
@@ -136,7 +152,7 @@ struct TileCosts {
 
 /// Which rules to apply when determining potential paths between
 /// tiles.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct MovementRules {
     /// The allowed movement types for the player to make.
     kind: MovementKind,
@@ -162,6 +178,13 @@ struct LocalMovement {
 
     /// The movement rules to follow.
     movement_rules: MovementRules,
+
+    /// The direction in which the search proceeds.  Used to determine
+    /// which chair-jumps are allowed, since they are not symmetric
+    /// under time reversal.
+    ///
+    /// TODO: Should this be part of `MovementRules`?
+    search_dir: SearchDirection,
 }
 
 /// Movement that may be taken by the bot as part of pathfinding
@@ -196,13 +219,35 @@ struct IterDijkstra {
     finished: TileMap<bool>,
 
     /// Sorted set of upcoming tiles to visit
-    to_visit: std::collections::BTreeSet<DijkstraEntry>,
+    to_visit: BTreeSet<DijkstraEntry>,
 
-    /// Movement costs through each tile
-    costs: TileMap<TileCosts>,
+    movement: LocalMovement,
+}
 
-    /// Allowed movement rules
-    movement_rules: MovementRules,
+#[derive(Debug, Clone, Copy)]
+struct WarpInfo {
+    location: Vector<isize>,
+    i_target_room: usize,
+    target_location: Vector<isize>,
+}
+
+struct GlobalInfoPerRoom {
+    local: LocalMovement,
+    warps: Vec<WarpInfo>,
+    finished: TileMap<bool>,
+}
+
+struct IterDijkstraGlobal<'gs> {
+    settings: GlobalPathfinding<'gs>,
+
+    /// The local movement rules.  Expanded only when needed for a
+    /// given room.
+    ///
+    /// Initialized with `None` in each value,
+    local: Vec<Option<GlobalInfoPerRoom>>,
+
+    /// Sorted set of upcoming tiles to visit
+    to_visit: BTreeSet<DijkstraEntry>,
 
     /// The direction in which the search proceeds.  Used to determine
     /// which chair-jumps are allowed, since they are not symmetric
@@ -231,11 +276,15 @@ struct AStarEntry {
 /// Tracking for points during Dijkstra search.
 ///
 /// Implements `Eq` and `Ord`, with comparisons based solely on the
-/// `dist_plus_heuristic` and `tile` fields.  This allows them to be
+/// `dist`, `room_index`, and `tile` fields.  This allows them to be
 /// used as entries in a `std::collection::BTreeSet`, ordered by
 /// priority, with the tile's location as a tie-breaker.
 #[derive(Debug, PartialEq, Eq)]
 struct DijkstraEntry {
+    /// The index of the room in which this entry occurs.  For local
+    /// searches, will always be zero.
+    room_index: usize,
+
     /// The tile
     tile: Vector<isize>,
 
@@ -266,6 +315,7 @@ struct DijkstraEntry {
 /// directions when standing up.  Therefore, the iteration must be
 /// aware of whether the search is starting from the player or
 /// starting from the goal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchDirection {
     /// Iterate forward, from the player's position to a goal location.
     Forward,
@@ -498,25 +548,27 @@ impl<'a> Pathfinding<'a> {
         }
     }
 
-    fn local_movement(&self) -> LocalMovement {
+    fn local_movement(&self, search_dir: SearchDirection) -> LocalMovement {
         let map = self.cost_rules.tile_costs(self.location, self.statics);
 
         LocalMovement {
             map,
             movement_rules: self.movement_rules.clone(),
+            search_dir,
         }
     }
 
     pub fn walkable(&self) -> TileMap<bool> {
-        self.local_movement().walkable()
+        self.local_movement(SearchDirection::Forward).walkable()
     }
 
     pub fn clear(&self) -> TileMap<bool> {
-        self.local_movement().clear()
+        self.local_movement(SearchDirection::Forward).clear()
     }
 
     pub fn reachable(&self, initial: Vector<isize>) -> TileMap<bool> {
-        self.local_movement().reachable(initial)
+        self.local_movement(SearchDirection::Forward)
+            .reachable(initial)
     }
 
     pub fn distances_forward(
@@ -540,8 +592,8 @@ impl<'a> Pathfinding<'a> {
     ) -> TileMap<Option<u64>> {
         let mut distances = self.location.blocked.map(|_| None);
 
-        self.local_movement()
-            .iter_dijkstra(tiles, search_dir)
+        self.local_movement(search_dir)
+            .iter_dijkstra(tiles)
             .for_each(|(tile, dist)| {
                 assert!(distances[tile].is_none());
                 distances[tile] = Some(dist / 1000);
@@ -609,8 +661,11 @@ impl<'a> Pathfinding<'a> {
         initial: Vector<isize>,
         goal: impl TileSet + Copy,
     ) -> Result<Vec<Vector<isize>>, Error> {
-        self.local_movement()
-            .path_between(initial, goal, &self.location.name)
+        self.local_movement(SearchDirection::Forward).path_between(
+            initial,
+            goal,
+            &self.location.name,
+        )
     }
 
     fn iter_dijkstra_entries(
@@ -618,8 +673,8 @@ impl<'a> Pathfinding<'a> {
         initial: impl TileSet,
         search_dir: SearchDirection,
     ) -> impl Iterator<Item = DijkstraEntry> {
-        self.local_movement()
-            .iter_dijkstra_entries(initial, search_dir)
+        self.local_movement(search_dir)
+            .iter_dijkstra_entries(initial)
     }
 
     /// Starting from the specified tiles, iterate through all
@@ -632,8 +687,8 @@ impl<'a> Pathfinding<'a> {
         &'b self,
         initial: impl TileSet,
     ) -> impl Iterator<Item = (Vector<isize>, u64)> {
-        self.local_movement()
-            .iter_dijkstra(initial, SearchDirection::Forward)
+        self.local_movement(SearchDirection::Forward)
+            .iter_dijkstra(initial)
     }
 
     /// Starting from the specified tiles, iterate through all
@@ -646,8 +701,273 @@ impl<'a> Pathfinding<'a> {
         &'b self,
         goal: impl TileSet,
     ) -> impl Iterator<Item = (Vector<isize>, u64)> {
-        self.local_movement()
-            .iter_dijkstra(goal, SearchDirection::Reverse)
+        self.local_movement(SearchDirection::Reverse)
+            .iter_dijkstra(goal)
+    }
+}
+
+impl<'gs> GlobalPathfinding<'gs> {
+    pub fn new(game_state: &'gs GameState) -> Self {
+        Self {
+            game_state,
+            movement_rules: MovementRules {
+                kind: MovementKind::UnblockedDiagonals,
+                include_border: false,
+            },
+            cost_rules: TileCostRules {
+                clear_stone: None,
+                clear_boulders: None,
+                clear_mine_boulders: None,
+                clear_wood: None,
+                clear_stumps: None,
+                clear_breakables: None,
+                clear_forage: None,
+                clear_trees: None,
+                grass_penalty: 100,
+                clear_craftables: None,
+                avoid_npcs: true,
+                npc_proximity_cost: Some(0),
+            },
+        }
+    }
+
+    pub fn forbid_diagonals(self) -> Self {
+        Self {
+            movement_rules: MovementRules {
+                kind: MovementKind::Cardinal,
+                ..self.movement_rules
+            },
+            ..self
+        }
+    }
+
+    pub fn allow_chair_jump(self) -> Self {
+        Self {
+            movement_rules: MovementRules {
+                kind: MovementKind::ChairJump,
+                ..self.movement_rules
+            },
+
+            ..self
+        }
+    }
+
+    pub fn stone_clearing_cost(self, cost: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_stone: Some(cost),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+    pub fn mine_boulder_clearing_cost(self, cost: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_mine_boulders: Some(cost),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+    pub fn wood_clearing_cost(self, cost: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_wood: Some(cost),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+    #[allow(dead_code)]
+    pub fn stump_clearing_cost(self, cost: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_stumps: Some(cost),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+    pub fn clear_breakables(self, clear_breakables: bool) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_breakables: clear_breakables.then(|| 0),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+    pub fn breakable_clearing_cost(self, cost: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_breakables: Some(cost),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+    #[allow(dead_code)]
+    pub fn forage_clearing_cost(self, cost: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_forage: Some(cost),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+    pub fn tree_clearing_cost(self, cost: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_trees: Some(cost),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+    pub fn do_not_clear_trees(self) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_trees: None,
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+
+    pub fn grass_movement_cost(self, grass_penalty: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                grass_penalty,
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+
+    pub fn craftable_clearing_cost(self, cost: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_craftables: Some(cost),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+
+    pub fn ignoring_small_obstacles(self) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                clear_stone: Some(0),
+                clear_wood: Some(0),
+                clear_breakables: Some(0),
+                clear_forage: Some(0),
+                clear_trees: Some(0),
+                clear_craftables: Some(0),
+                grass_penalty: 0,
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+
+    pub fn ignoring_obstacles(self) -> Self {
+        let self_ = self.ignoring_small_obstacles();
+        Self {
+            cost_rules: TileCostRules {
+                clear_boulders: Some(0),
+                clear_mine_boulders: Some(0),
+                clear_wood: Some(0),
+                clear_stumps: Some(0),
+                ..self_.cost_rules
+            },
+            ..self_
+        }
+    }
+
+    pub fn avoid_npcs(self, avoid_npcs: bool) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                avoid_npcs,
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+
+    pub fn npc_proximity_cost(self, npc_proximity_cost: u64) -> Self {
+        Self {
+            cost_rules: TileCostRules {
+                npc_proximity_cost: Some(npc_proximity_cost),
+                ..self.cost_rules
+            },
+            ..self
+        }
+    }
+
+    pub fn include_border(self, include_border: bool) -> Self {
+        Self {
+            movement_rules: MovementRules {
+                include_border,
+                ..self.movement_rules
+            },
+            ..self
+        }
+    }
+
+    fn iter_dijkstra_entries(
+        self,
+        initial_room: &str,
+        initial: impl TileSet,
+        search_dir: SearchDirection,
+    ) -> Result<impl Iterator<Item = DijkstraEntry> + 'gs, Error> {
+        let local = self.game_state.locations.iter().map(|_| None).collect();
+        let room_index = self
+            .game_state
+            .locations
+            .iter()
+            .position(|loc| loc.name == initial_room)
+            .ok_or_else(|| Error::UnknownRoom(initial_room.into()))?;
+
+        let to_visit = initial
+            .iter()
+            .map(|tile| DijkstraEntry {
+                room_index,
+                tile,
+                dist: 0,
+                step: None,
+                should_propagate: true,
+            })
+            .collect();
+        Ok(IterDijkstraGlobal {
+            settings: self,
+            local,
+            to_visit,
+            search_dir,
+        })
+    }
+
+    /// Starting from the specified tiles, iterate through all
+    /// reachable tiles.
+    ///
+    /// This should be used when starting at the player's location and
+    /// searching forward.  For starting at the goal location, use
+    /// `iter_dijkstra_reverse`.
+    pub fn iter_dijkstra_forward(
+        self,
+        initial_room: &str,
+        initial: impl TileSet,
+    ) -> Result<impl Iterator<Item = ((usize, Vector<isize>), u64)> + 'gs, Error>
+    {
+        self.iter_dijkstra_entries(
+            initial_room,
+            initial,
+            SearchDirection::Forward,
+        )
+        .map(|iter| {
+            iter.map(|entry| ((entry.room_index, entry.tile), entry.dist))
+        })
     }
 }
 
@@ -963,7 +1283,7 @@ impl LocalMovement {
                 .unwrap()
         };
 
-        let mut to_visit = std::collections::BTreeSet::<AStarEntry>::new();
+        let mut to_visit = BTreeSet::<AStarEntry>::new();
         to_visit.insert(AStarEntry {
             dist_plus_heuristic: get_heuristic(initial),
             tile: initial,
@@ -1094,32 +1414,206 @@ impl LocalMovement {
     fn iter_dijkstra_entries(
         self,
         initial_or_goal: impl TileSet,
-        search_dir: SearchDirection,
     ) -> impl Iterator<Item = DijkstraEntry> {
         IterDijkstra {
             finished: self.map.map(|_| false),
             to_visit: initial_or_goal
                 .iter()
                 .map(|tile| DijkstraEntry {
+                    room_index: 0,
                     dist: 0,
                     tile,
                     step: None,
                     should_propagate: true,
                 })
                 .collect(),
-            costs: self.map,
-            movement_rules: self.movement_rules,
-            search_dir,
+            movement: self,
         }
     }
 
     pub fn iter_dijkstra(
         self,
         tiles: impl TileSet,
-        iter_dir: SearchDirection,
     ) -> impl Iterator<Item = (Vector<isize>, u64)> {
-        self.iter_dijkstra_entries(tiles, iter_dir)
+        self.iter_dijkstra_entries(tiles)
             .map(|entry| (entry.tile, entry.dist))
+    }
+
+    fn iter_next_tile<'a>(
+        &'a self,
+        entry: &DijkstraEntry,
+    ) -> impl Iterator<Item = DijkstraEntry> + 'a {
+        let DijkstraEntry {
+            room_index: prev_room,
+            tile: prev_tile,
+            dist: prev_dist,
+            ..
+        } = *entry;
+
+        let iter_walking = Direction::iter()
+            .filter(|dir| match self.movement_rules.kind {
+                MovementKind::Cardinal => dir.is_cardinal(),
+                _ => true,
+            })
+            .filter(move |dir| {
+                let offset = dir.offset();
+
+                let check_tile = |tile: Vector<isize>| -> bool {
+                    self.map
+                        .get(tile)
+                        .and_then(|details| details.cost)
+                        .is_some()
+                };
+
+                let is_walkable = check_tile(prev_tile + offset);
+                let is_accessible = is_walkable
+                    && (dir.is_cardinal()
+                        || (check_tile(
+                            prev_tile + Vector::new(0, offset.down),
+                        ) && check_tile(
+                            prev_tile + Vector::new(offset.right, 0),
+                        )));
+                is_accessible
+                    || (self.movement_rules.include_border && !is_walkable)
+            })
+            .map(move |dir| {
+                let new_tile = prev_tile + dir.offset();
+
+                let tile_dist = if dir.is_cardinal() { 1000 } else { 1414 };
+                let opt_additional_cost =
+                    self.map.get(new_tile).and_then(|details| details.cost);
+                let additional_cost = opt_additional_cost.unwrap_or(0);
+
+                let new_dist = prev_dist + tile_dist + additional_cost;
+
+                let step = PathStep {
+                    chair_jump: None,
+                    walk_dir: match self.search_dir {
+                        SearchDirection::Forward => dir,
+                        SearchDirection::Reverse => dir.opposite(),
+                    },
+                };
+
+                DijkstraEntry {
+                    room_index: prev_room,
+                    dist: new_dist,
+                    tile: new_tile,
+                    step: Some(step),
+                    should_propagate: opt_additional_cost.is_some(),
+                }
+            });
+
+        let iter_chair_jump = Direction::VALUES
+            .into_iter()
+            .cartesian_product(CardinalDirection::VALUES)
+            .filter(|_| {
+                matches!(self.movement_rules.kind, MovementKind::ChairJump)
+            })
+            .filter(|(sit_down_dir, stand_up_dir)| {
+                sit_down_dir.opposite() != *stand_up_dir
+            })
+            .map(move |(sit_down_dir, stand_up_dir)| {
+                let (chair_tile, next_tile) = match self.search_dir {
+                    SearchDirection::Forward => {
+                        let initial_tile = prev_tile;
+                        let chair_tile = initial_tile + sit_down_dir.offset();
+                        let stand_up_tile = chair_tile + stand_up_dir.offset();
+                        (chair_tile, stand_up_tile)
+                    }
+                    SearchDirection::Reverse => {
+                        let stand_up_tile = prev_tile;
+                        let chair_tile = stand_up_tile - stand_up_dir.offset();
+                        let initial_tile = chair_tile - sit_down_dir.offset();
+                        (chair_tile, initial_tile)
+                    }
+                };
+                let chair_jump = ChairJump {
+                    chair_tile,
+                    facing: stand_up_dir,
+                };
+                let step = PathStep {
+                    chair_jump: Some(chair_jump),
+                    walk_dir: sit_down_dir,
+                };
+                let tile_dist = match sit_down_dir {
+                    Direction::North
+                    | Direction::East
+                    | Direction::South
+                    | Direction::West => {
+                        // Best case scenario, can just move
+                        // in a straight line.
+                        100
+                    }
+
+                    Direction::NorthWest | Direction::NorthEast => {
+                        // When jumping out of a chair, the
+                        // player is centered in the stand-up
+                        // tile along the X axis, but is along
+                        // the top of the tile in Y.
+                        // Therefore, can immediately start a
+                        // NW/NE chair jump without any
+                        // movement in-between.
+                        //
+                        // But it would be silly to going left
+                        // and right, so giving it just a
+                        // little deprioritization relative to
+                        // cardinal directions.
+                        105
+                    }
+                    Direction::SouthWest | Direction::SouthEast => {
+                        // However, a chair-jump going SW/SE
+                        // requires first walking in that
+                        // direction.  Therefore, to avoid
+                        // these unless extra useful.
+                        150
+                    }
+                };
+
+                let additional_cost: u64 = [chair_tile, next_tile]
+                    .into_iter()
+                    .filter_map(|tile| self.map.get(tile))
+                    .filter_map(|details| details.cost)
+                    .sum();
+
+                let new_dist = prev_dist + tile_dist + additional_cost;
+                DijkstraEntry {
+                    room_index: prev_room,
+                    tile: next_tile,
+                    dist: new_dist,
+                    step: Some(step),
+                    should_propagate: true,
+                }
+            })
+            .filter(|next| {
+                self.map
+                    .get(next.tile)
+                    .and_then(|details| details.cost)
+                    .is_some()
+            })
+            .filter(|next| {
+                let chair_jump = next
+                    .step
+                    .and_then(|step| step.chair_jump)
+                    .expect("Constructed as chair jump");
+
+                let can_place_chair = self
+                    .map
+                    .get(chair_jump.chair_tile)
+                    .map(|details| details.chairable)
+                    .unwrap_or(false);
+
+                let can_stand_up = self
+                    .map
+                    .get(chair_jump.chair_tile + chair_jump.facing.offset())
+                    .map(|details| details.stand_up_target)
+                    .unwrap_or(false);
+
+                can_place_chair && can_stand_up
+            });
+
+        std::iter::empty()
+            .chain(iter_walking)
+            .chain(iter_chair_jump)
     }
 }
 
@@ -1129,194 +1623,142 @@ impl Iterator for IterDijkstra {
     fn next(&mut self) -> Option<Self::Item> {
         loop {
             let entry = self.to_visit.pop_first()?;
+            let tile = entry.tile;
 
-            if self.finished.in_bounds(entry.tile) {
-                if self.finished[entry.tile] {
+            if let Some(finished) = self.finished.get_mut(tile) {
+                if *finished {
                     continue;
                 } else {
-                    self.finished[entry.tile] = true;
+                    *finished = true;
                 }
             }
 
-            let iter_walking = Direction::iter()
-                .filter(|dir| match self.movement_rules.kind {
-                    MovementKind::Cardinal => dir.is_cardinal(),
-                    _ => true,
-                })
-                .filter(|_| entry.should_propagate)
-                .filter(|dir| self.finished.is_unset(entry.tile + dir.offset()))
-                .filter(|dir| {
-                    let offset = dir.offset();
-
-                    let check_tile = |tile: Vector<isize>| -> bool {
-                        self.costs
-                            .get(tile)
-                            .and_then(|details| details.cost)
-                            .is_some()
-                    };
-
-                    let is_walkable = check_tile(entry.tile + offset);
-                    let is_accessible = is_walkable
-                        && (dir.is_cardinal()
-                            || (check_tile(
-                                entry.tile + Vector::new(0, offset.down),
-                            ) && check_tile(
-                                entry.tile + Vector::new(offset.right, 0),
-                            )));
-                    is_accessible
-                        || (self.movement_rules.include_border && !is_walkable)
-                })
-                .map(|dir| {
-                    let new_tile = entry.tile + dir.offset();
-
-                    let tile_dist = if dir.is_cardinal() { 1000 } else { 1414 };
-                    let opt_additional_cost = self
-                        .costs
-                        .get(new_tile)
-                        .and_then(|details| details.cost);
-                    let additional_cost = opt_additional_cost.unwrap_or(0);
-
-                    let new_dist = entry.dist + tile_dist + additional_cost;
-
-                    let step = PathStep {
-                        chair_jump: None,
-                        walk_dir: match self.search_dir {
-                            SearchDirection::Forward => dir,
-                            SearchDirection::Reverse => dir.opposite(),
-                        },
-                    };
-
-                    DijkstraEntry {
-                        dist: new_dist,
-                        tile: new_tile,
-                        step: Some(step),
-                        should_propagate: opt_additional_cost.is_some(),
-                    }
-                });
-
-            let iter_chair_jump = Direction::VALUES
-                .into_iter()
-                .cartesian_product(CardinalDirection::VALUES)
-                .filter(|_| {
-                    matches!(self.movement_rules.kind, MovementKind::ChairJump)
-                })
-                .filter(|(sit_down_dir, stand_up_dir)| {
-                    sit_down_dir.opposite() != *stand_up_dir
-                })
-                .map(|(sit_down_dir, stand_up_dir)| {
-                    let (chair_tile, next_tile) = match self.search_dir {
-                        SearchDirection::Forward => {
-                            let initial_tile = entry.tile;
-                            let chair_tile =
-                                initial_tile + sit_down_dir.offset();
-                            let stand_up_tile =
-                                chair_tile + stand_up_dir.offset();
-                            (chair_tile, stand_up_tile)
-                        }
-                        SearchDirection::Reverse => {
-                            let stand_up_tile = entry.tile;
-                            let chair_tile =
-                                stand_up_tile - stand_up_dir.offset();
-                            let initial_tile =
-                                chair_tile - sit_down_dir.offset();
-                            (chair_tile, initial_tile)
-                        }
-                    };
-                    let chair_jump = ChairJump {
-                        chair_tile,
-                        facing: stand_up_dir,
-                    };
-                    let step = PathStep {
-                        chair_jump: Some(chair_jump),
-                        walk_dir: sit_down_dir,
-                    };
-                    let tile_dist = match sit_down_dir {
-                        Direction::North
-                        | Direction::East
-                        | Direction::South
-                        | Direction::West => {
-                            // Best case scenario, can just move
-                            // in a straight line.
-                            100
-                        }
-
-                        Direction::NorthWest | Direction::NorthEast => {
-                            // When jumping out of a chair, the
-                            // player is centered in the stand-up
-                            // tile along the X axis, but is along
-                            // the top of the tile in Y.
-                            // Therefore, can immediately start a
-                            // NW/NE chair jump without any
-                            // movement in-between.
-                            //
-                            // But it would be silly to going left
-                            // and right, so giving it just a
-                            // little deprioritization relative to
-                            // cardinal directions.
-                            105
-                        }
-                        Direction::SouthWest | Direction::SouthEast => {
-                            // However, a chair-jump going SW/SE
-                            // requires first walking in that
-                            // direction.  Therefore, to avoid
-                            // these unless extra useful.
-                            150
-                        }
-                    };
-
-                    let additional_cost: u64 = [chair_tile, next_tile]
-                        .into_iter()
-                        .filter_map(|tile| self.costs.get(tile))
-                        .filter_map(|details| details.cost)
-                        .sum();
-
-                    let new_dist = entry.dist + tile_dist + additional_cost;
-                    DijkstraEntry {
-                        tile: next_tile,
-                        dist: new_dist,
-                        step: Some(step),
-                        should_propagate: true,
-                    }
-                })
-                .filter(|next| {
-                    self.costs
-                        .get(next.tile)
-                        .and_then(|details| details.cost)
-                        .is_some()
-                })
-                .filter(|next| {
-                    let chair_jump = next
-                        .step
-                        .and_then(|step| step.chair_jump)
-                        .expect("Constructed as chair jump");
-
-                    let can_place_chair = self
-                        .costs
-                        .get(chair_jump.chair_tile)
-                        .map(|details| details.chairable)
-                        .unwrap_or(false);
-
-                    let can_stand_up = self
-                        .costs
-                        .get(chair_jump.chair_tile + chair_jump.facing.offset())
-                        .map(|details| details.stand_up_target)
-                        .unwrap_or(false);
-
-                    can_place_chair && can_stand_up
-                });
-
-            std::iter::empty()
-                .chain(iter_walking)
-                .chain(iter_chair_jump)
-                .for_each(|entry| {
-                    self.to_visit.insert(entry);
-                });
-
-            if !self.finished.in_bounds(entry.tile) {
-                continue;
+            if entry.should_propagate {
+                self.movement
+                    .iter_next_tile(&entry)
+                    .filter(|next| self.finished.is_unset(next.tile))
+                    .for_each(|next_entry| {
+                        self.to_visit.insert(next_entry);
+                    });
             }
 
-            break Some(entry);
+            if self.finished.in_bounds(tile) {
+                break Some(entry);
+            }
+        }
+    }
+}
+
+impl<'gs> Iterator for IterDijkstraGlobal<'gs> {
+    type Item = DijkstraEntry;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let entry = self.to_visit.pop_first()?;
+            let i_room = entry.room_index;
+            let tile = entry.tile;
+
+            let per_room = self.local[i_room].get_or_insert_with(|| {
+                let game_state = self.settings.game_state;
+                let location = &game_state.locations[i_room];
+                let pathfinding = Pathfinding {
+                    statics: &game_state.statics,
+                    location,
+                    movement_rules: self.settings.movement_rules,
+                    cost_rules: self.settings.cost_rules.clone(),
+                };
+                let local = pathfinding.local_movement(self.search_dir);
+                let finished = local.map.map(|_| false);
+
+                if matches!(self.search_dir, SearchDirection::Reverse) {
+                    todo!(
+                        "Handle searching in reverse direction.  \
+                         (Current implementation only finds outgoing warps, \
+                         whereas reverse search requires incoming warps.)"
+                    )
+                }
+
+                let warps = location
+                    .warps
+                    .iter()
+                    .filter(|warp| match &warp.kind {
+                        WarpKind::Automatic => true,
+                        WarpKind::Door => true,
+                        WarpKind::LockedDoor { closes, .. } => {
+                            game_state.globals.in_game_time < *closes
+                        }
+                        WarpKind::Minecart { event, .. } => {
+                            game_state.globals.events_triggered.contains(event)
+                        }
+                    })
+                    .filter(|warp| warp.requires_friendship.is_none())
+                    .filter_map(|warp| {
+                        let i_target_room = game_state
+                            .locations
+                            .iter()
+                            .position(|loc| loc.name == warp.target_room)?;
+                        let warp_info = WarpInfo {
+                            location: warp.location,
+                            i_target_room,
+                            target_location: warp.target,
+                        };
+                        Some(warp_info)
+                    })
+                    .collect();
+                GlobalInfoPerRoom {
+                    local,
+                    warps,
+                    finished,
+                }
+            });
+            if let Some(finished) = per_room.finished.get_mut(tile) {
+                if *finished {
+                    continue;
+                } else {
+                    *finished = true;
+                }
+            }
+
+            let per_room = self.local[i_room].as_ref().expect("Just populated");
+
+            if entry.should_propagate {
+                std::iter::empty()
+                    .chain(per_room.local.iter_next_tile(&entry))
+                    .chain(
+                        per_room
+                            .warps
+                            .iter()
+                            .filter(|warp| {
+                                warp.location.chessboard_dist(tile) <= 1
+                            })
+                            .map(|warp| DijkstraEntry {
+                                room_index: warp.i_target_room,
+                                tile: warp.target_location,
+                                dist: entry.dist + 1,
+                                step: Some(PathStep {
+                                    chair_jump: None,
+                                    walk_dir: (warp.location - tile)
+                                        .closest_direction(),
+                                }),
+                                should_propagate: true,
+                            }),
+                    )
+                    .filter(|next| {
+                        self.local[next.room_index]
+                            .as_ref()
+                            .map(|per_room| {
+                                per_room.finished.is_unset(next.tile)
+                            })
+                            .unwrap_or(true)
+                    })
+                    .for_each(|next_entry| {
+                        self.to_visit.insert(next_entry);
+                    });
+            }
+
+            if per_room.finished.in_bounds(tile) {
+                break Some(entry);
+            }
         }
     }
 }
