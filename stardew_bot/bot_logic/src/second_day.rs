@@ -5,11 +5,11 @@ use game_state::{
 use geometry::Vector;
 
 use crate::{
-    ActivateTile, BuyFromMerchantGoal, CheckAllMail, Error, FishInBubbles,
-    FishOnceGoal, GameStateExt as _, GoToRoomGoal, InventoryGoal,
-    LoadUpFishingRod, LocationExt as _, MaintainStaminaGoal, MovementGoal,
-    SellToMerchantGoal, UpgradeFishingRodGoal, UpgradeToolGoal, UseItemOnTile,
-    WaterCropsGoal,
+    ActivateTile, BuyFromMerchantGoal, CheckAllMail, DiscardItemGoal, Error,
+    FishInBubbles, FishOnceGoal, GameStateExt as _, GoToRoomGoal,
+    InventoryGoal, LoadUpFishingRod, LocationExt as _, MaintainStaminaGoal,
+    MovementGoal, OrganizeInventoryGoal, SellToMerchantGoal,
+    UpgradeFishingRodGoal, UpgradeToolGoal, UseItemOnTile, WaterCropsGoal,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
 
@@ -257,6 +257,33 @@ impl BotGoal for SecondDay {
             }
         } else if let Some((tile, _)) = opt_furnace {
             return Ok(PickUpMachine::new(loc.name.clone(), tile).into());
+        }
+
+        if player.inventory.num_empty_slots() < 4
+            && let Some(junk) = player
+                .inventory
+                .iter_items()
+                .find(|item| matches!(item.category, Some(ItemCategory::Junk)))
+        {
+            return Ok(DiscardItemGoal::new(junk.id.clone()).into());
+        }
+
+        let organization = OrganizeInventoryGoal::new(move |item| {
+            use super::SortedInventoryLocation as Loc;
+            if item.as_fishing_rod().is_some() {
+                Loc::HotBarLeft
+            } else if matches!(item.category, Some(ItemCategory::Junk)) {
+                Loc::HotBar
+            } else if matches!(item.category, Some(ItemCategory::Fish)) {
+                Loc::Hidden
+            } else if item.edibility > 0 {
+                Loc::HotBarRight
+            } else {
+                Loc::HotBar
+            }
+        });
+        if !organization.is_completed(game_state) {
+            return Ok(organization.into());
         }
 
         let fish_once =
