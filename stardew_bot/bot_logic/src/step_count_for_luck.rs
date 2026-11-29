@@ -179,7 +179,9 @@ impl StepCountForLuck {
                     })
                     .unwrap_or(true)
             })
-            .max_by_key(|(_, prediction)| prediction.daily_luck)
+            .max_by_key(|(total_steps, prediction)| {
+                (prediction.daily_luck, std::cmp::Reverse(*total_steps))
+            })
             .map(|(total_steps, _)| total_steps);
 
         Ok(opt_target_steps)
