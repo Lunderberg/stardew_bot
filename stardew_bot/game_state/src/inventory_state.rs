@@ -83,14 +83,27 @@ impl Inventory {
 
         graph.named_native_function(
             "new_item",
-            |item_id: &str,
+            |prefix: isize,
+             item_id: &str,
              subtype: Option<&str>,
              quality: i32,
              count: usize,
              price: i32,
              edibility: i32,
              category: Option<i32>| {
-                let id = ItemId::new(item_id.to_string()).with_quality(
+                let prefix = match prefix {
+                    0 => "",
+                    1 => "(T)",
+                    2 => "(O)",
+                    3 => "(BC)",
+                    4 => "(F)",
+                    5 => "(B)",
+                    6 => "(W)",
+                    other => todo!("Handle prefix {other}"),
+                };
+                let item_id = format!("{prefix}{item_id}");
+
+                let id = ItemId::new(item_id).with_quality(
                     quality.try_into().unwrap_or(Quality::Normal),
                 );
                 let id = if let Some(subtype) = subtype {
@@ -128,6 +141,45 @@ impl Inventory {
                     ._qualifiedItemId
                     .read_string();
 
+                // The `_qualifiedItemId` field is only populated on
+                // first access.  If not populated, we need to read
+                // the item id, then concatenate it with the prefix
+                // for the category.
+                let prefix = if item_id.is_some() {
+                    0 // No prefix needed
+                } else if item.as::<StardewValley.Tools.MeleeWeapon>().is_some() {
+                    6 // (W)
+                } else if item.as::<StardewValley.Tools.Slingshot>().is_some() {
+                    6 // (W)
+                } else if item.as::<StardewValley.Tool>().is_some() {
+                    1 // (T)
+                } else if item.as::<StardewValley.Objects.Furniture>().is_some() {
+                    4 // (F)
+                } else if item.as::<StardewValley.Objects.Boots>().is_some() {
+                    5 // (B)
+                } else if item.as::<StardewValley.Object>().is_some() {
+                    if item.as::<StardewValley.Object>().bigCraftable.value {
+                        3 // (BC)
+                    } else {
+                        2 // (O)
+                    }
+                } else if item.as::<StardewValley.Objects.SpecialItem>().is_some() {
+                    2 // (O)
+                } else {
+                    // Need a prefix, but don't know what to apply.
+                    // Raises an error.
+                    1023
+                };
+
+                let item_id = if item_id.is_some() {
+                    item_id
+                } else {
+                    item
+                        .itemId
+                        .value
+                        .read_string()
+                };
+
                 let quality = item
                     .quality
                     .value;
@@ -161,6 +213,7 @@ impl Inventory {
                 };
 
                 new_item(
+                    prefix,
                     item_id,
                     subtype,
                     quality,
