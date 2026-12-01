@@ -124,7 +124,7 @@ impl BotGoal for GenericDay {
 
             stack
                 .then(
-                    FishingGoal::new(FishingLocation::River)
+                    FishingGoal::new(FishingLocation::Catfish)
                         .stop_time(stop_fishing_time),
                 )
                 .then(harvest)

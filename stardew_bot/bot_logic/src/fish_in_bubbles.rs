@@ -39,11 +39,13 @@ impl FishInBubbles {
     pub fn choose_bubbles(
         game_state: &GameState,
         rooms: impl IntoIterator<Item: Into<String>>,
+        filter: impl FnMut(&Self) -> bool,
     ) -> Result<Option<Self>, Error> {
         let options = rooms
             .into_iter()
             .map(|name| Self::iter_bubbles(game_state, name))
             .flatten_ok()
+            .filter_ok(filter)
             .collect::<Result<Vec<_>, _>>()?;
 
         let mut distances = options

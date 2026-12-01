@@ -1,12 +1,13 @@
 use std::{borrow::Cow, fmt::Display};
 
 use geometry::{CardinalDirection, Vector};
+use itertools::Either;
 
 use crate::{
-    BuyFromMerchantGoal, Error, GameAction, GameStateExt as _, InventoryGoal,
-    LoadUpFishingRod, MaintainStaminaGoal, MenuCloser, SelectItemGoal,
-    SellToMerchantGoal, StepCountForLuck, UseItem, UseItemOnTile,
-    WaitUntilTimeOfDay,
+    BuyFromMerchantGoal, Error, FishInBubbles, GameAction, GameStateExt as _,
+    InventoryGoal, LoadUpFishingRod, MaintainStaminaGoal, MenuCloser,
+    SelectItemGoal, SellToMerchantGoal, StepCountForLuck, UseItem,
+    UseItemOnTile, WaitUntilTimeOfDay,
 };
 use game_state::{
     GameState, Inventory, Item, ItemCategory, ItemId, Key, TimeDelta, Timestamp,
@@ -15,7 +16,7 @@ use game_state::{
 use super::{
     ActivateTile, OrganizeInventoryGoal, UpgradeFishingRodGoal,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult, LogicStack},
-    movement_goal::{FaceDirectionGoal, MovementGoal},
+    movement_goal::MovementGoal,
 };
 
 pub struct FishingGoal {
@@ -39,6 +40,9 @@ struct FishingMinigameGoal {
 #[allow(dead_code)]
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum FishingLocation {
+    /// Either the river within the forest or the town, depending on
+    /// where bubbles are available.
+    Catfish,
     River,
     Ocean,
     OceanByWilly,
@@ -72,12 +76,27 @@ impl FishingGoal {
 }
 
 impl FishingLocation {
+    fn possible_rooms(&self) -> impl Iterator<Item = &'static str> {
+        match self {
+            FishingLocation::River => Either::Left(std::iter::once("Forest")),
+            FishingLocation::Ocean => Either::Left(std::iter::once("Beach")),
+            FishingLocation::OceanByWilly => {
+                Either::Left(std::iter::once("Beach"))
+            }
+            FishingLocation::Lake => Either::Left(std::iter::once("Mountain")),
+            FishingLocation::Catfish => {
+                Either::Right(["Forest", "Town"].into_iter())
+            }
+        }
+    }
+
     const fn room_name(&self) -> &'static str {
         match self {
             FishingLocation::River => "Forest",
             FishingLocation::Ocean => "Beach",
             FishingLocation::OceanByWilly => "Beach",
             FishingLocation::Lake => "Mountain",
+            FishingLocation::Catfish => "Catfish",
         }
     }
 
@@ -87,6 +106,7 @@ impl FishingLocation {
             FishingLocation::Ocean => Vector::new(53, 25),
             FishingLocation::OceanByWilly => Vector::new(31, 36),
             FishingLocation::Lake => Vector::new(60, 37),
+            FishingLocation::Catfish => panic!("Dynamic location for Catfish"),
         }
     }
 
@@ -96,28 +116,28 @@ impl FishingLocation {
             FishingLocation::Ocean => CardinalDirection::South,
             FishingLocation::OceanByWilly => CardinalDirection::South,
             FishingLocation::Lake => CardinalDirection::East,
+            FishingLocation::Catfish => {
+                panic!("Dynamic facing direction for Catfish")
+            }
         }
     }
 
-    fn is_completed(&self, game_state: &GameState) -> bool {
-        let player = &game_state.player;
-        player.room_name == self.room_name()
-            && player.tile() == self.tile()
-            && FaceDirectionGoal::new(self.facing()).is_completed(game_state)
-    }
-
-    fn movement_goal(&self) -> MovementGoal {
-        MovementGoal::new(self.room_name(), self.tile().map(|x| x as f32))
-    }
-
-    fn move_to_location(&self) -> LogicStack {
-        LogicStack::new()
-            .then(self.movement_goal())
-            .then(FaceDirectionGoal(self.facing()))
+    fn preferred_fish(&self) -> Option<ItemId> {
+        match self {
+            FishingLocation::Catfish | FishingLocation::River => {
+                Some(ItemId::CATFISH)
+            }
+            FishingLocation::Ocean
+            | FishingLocation::OceanByWilly
+            | FishingLocation::Lake => None,
+        }
     }
 
     const fn bait_maker(&self) -> Option<(Vector<isize>, ItemId)> {
         match self {
+            FishingLocation::Catfish => {
+                panic!("Dynamic bait maker location for Catfish")
+            }
             FishingLocation::River => {
                 Some((Vector::new(71, 49), ItemId::CATFISH))
             }
@@ -177,20 +197,16 @@ impl BotGoal for FishingGoal {
             return Ok(BotGoalResult::Completed);
         }
 
-        let opt_bait_maker = self
-            .loc
-            .bait_maker()
-            .map(|(bait_maker_tile, preferred_fish)| -> Result<_, Error> {
-                Ok(game_state
-                    .get_room(self.loc.room_name())?
-                    .objects
-                    .iter()
-                    .find(|obj| obj.tile == bait_maker_tile)
-                    .filter(|obj| obj.kind.as_bait_maker().is_some())
-                    .map(|bait_maker| (bait_maker, preferred_fish)))
+        let opt_bait_maker = game_state
+            .locations
+            .iter()
+            .filter(|loc| {
+                self.loc
+                    .possible_rooms()
+                    .any(|possible| possible == loc.name)
             })
-            .transpose()?
-            .flatten();
+            .flat_map(|loc| loc.objects.iter().map(move |obj| (loc, obj)))
+            .find(|(_, obj)| obj.kind.as_bait_maker().is_some());
 
         let inventory = &game_state.player.inventory;
         let has_bait_maker = inventory.contains(&ItemId::BAIT_MAKER);
@@ -265,8 +281,8 @@ impl BotGoal for FishingGoal {
             if item.as_fishing_rod().is_some() {
                 Loc::HotBarLeft
             } else if loc
-                .bait_maker()
-                .map(|(_, preferred)| preferred.item_id == item.id.item_id)
+                .preferred_fish()
+                .map(|preferred| preferred.item_id == item.id.item_id)
                 .unwrap_or(false)
             {
                 Loc::HotBar
@@ -289,9 +305,9 @@ impl BotGoal for FishingGoal {
         // fishing pole can use bait.
         let goal = LoadUpFishingRod::new().bait(
             self.loc
-                .bait_maker()
+                .preferred_fish()
                 .filter(|_| opt_bait_maker.is_some() || has_bait_maker)
-                .map(|(_, preferred_fish)| {
+                .map(|preferred_fish| {
                     ItemId::TARGETED_BAIT.with_subtype(preferred_fish)
                 })
                 .unwrap_or(ItemId::BAIT),
@@ -345,6 +361,19 @@ impl BotGoal for FishingGoal {
             return Ok(BotGoalResult::Completed);
         }
 
+        let opt_bubbles = match self.loc {
+            FishingLocation::Catfish => FishInBubbles::choose_bubbles(
+                game_state,
+                ["Forest", "Town"],
+                |bubbles| {
+                    bubbles.bubble_room == "Town"
+                        || bubbles.bubble_tile.right > 53
+                        || bubbles.bubble_tile.down > 41
+                },
+            )?,
+            _ => None,
+        };
+
         if opt_bait_maker.is_none()
             && has_bait_maker
             && let Some((bait_maker_tile, _)) = self.loc.bait_maker()
@@ -357,7 +386,9 @@ impl BotGoal for FishingGoal {
             return Ok(goal.into());
         }
 
-        if let Some((obj, preferred_fish)) = opt_bait_maker {
+        if let Some((loc, obj)) = opt_bait_maker
+            && let Some(preferred_fish) = self.loc.preferred_fish()
+        {
             let num_preferred_bait = fishing_rod
                 .bait
                 .as_ref()
@@ -380,14 +411,14 @@ impl BotGoal for FishingGoal {
             {
                 let goal = UseItemOnTile::new(
                     into_bait.clone(),
-                    self.loc.room_name(),
+                    loc.name.clone(),
                     obj.tile,
                 );
                 return Ok(goal.into());
             }
 
             if num_preferred_bait < 10 && bait_maker.ready_to_harvest {
-                let goal = ActivateTile::new(self.loc.room_name(), obj.tile);
+                let goal = ActivateTile::new(loc.name.clone(), obj.tile);
                 return Ok(goal.into());
             }
 
@@ -400,8 +431,13 @@ impl BotGoal for FishingGoal {
             }
         }
 
-        if !self.loc.is_completed(game_state) {
-            return Ok(self.loc.move_to_location().into());
+        let stand_on = opt_bubbles
+            .as_ref()
+            .map(|bubbles| (bubbles.bubble_room.as_str(), bubbles.player_tile))
+            .unwrap_or_else(|| (self.loc.room_name(), self.loc.tile()));
+        let movement = MovementGoal::new(stand_on.0, stand_on.1.into());
+        if !movement.is_completed(game_state) {
+            return Ok(movement.into());
         }
 
         if let Some(item) = game_state
@@ -426,7 +462,16 @@ impl BotGoal for FishingGoal {
             }
         }
 
-        let fish_once = FishOnceGoal::new();
+        let target_bobber = opt_bubbles
+            .as_ref()
+            .map(|bubbles| bubbles.target_bobber)
+            .unwrap_or_else(|| {
+                let bobber_tile =
+                    self.loc.tile() + self.loc.facing().offset() * 5;
+                bobber_tile.into()
+            });
+
+        let fish_once = FishOnceGoal::new().target_bobber_pos(target_bobber);
         Ok(fish_once.into())
     }
 }
@@ -768,6 +813,7 @@ impl BotGoal for FishingMinigameGoal {
 impl Display for FishingLocation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            FishingLocation::Catfish => write!(f, "Catfish"),
             FishingLocation::River => write!(f, "River"),
             FishingLocation::Ocean => write!(f, "Ocean"),
             FishingLocation::OceanByWilly => {

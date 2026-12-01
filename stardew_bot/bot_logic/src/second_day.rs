@@ -170,6 +170,7 @@ impl BotGoal for SecondDay {
         let opt_bubbles = FishInBubbles::choose_bubbles(
             game_state,
             ["Beach", "Mountain", "Forest", "Town"],
+            |_| true,
         )?;
 
         if current_pole.id == ItemId::FIBERGLASS_ROD
