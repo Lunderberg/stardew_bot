@@ -671,6 +671,7 @@ impl MineDelvingGoal {
 
             prepare
                 .with(ItemId::HOE)
+                .with(ItemId::FIBERGLASS_ROD)
                 .with(ItemId::IRIDIUM_ROD)
                 .with(iter_bring_back)
         } else {

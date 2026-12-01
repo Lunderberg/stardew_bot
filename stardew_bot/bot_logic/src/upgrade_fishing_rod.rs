@@ -168,7 +168,44 @@ impl UpgradeFishingRodGoal {
         let next_upgrade = match opt_fishing_rod_level {
             None => Some(ItemId::BAMBOO_POLE),
             Some(0) => Some(ItemId::FIBERGLASS_ROD),
-            Some(1) => Some(ItemId::IRIDIUM_ROD),
+            Some(1) => {
+                // Disable the upgrade to the Iridium Rod.
+                //
+                // The Iridium Rod costs 7500 GP, and allows the use
+                // of Tackle.  The main advantage to the bot would be
+                // the increased fishing rate.  However, it takes too
+                // long for this to pay itself back.
+                //
+                // Bait:         (30 - 0.25*FL)*0.75*0.5
+                // Bait/Spinner: (25 - 0.25*FL)*0.75*0.5
+                //
+                // Bubbles/Bait:         (30 - 0.25*FL)*0.75*0.5*0.25
+                // Bubbles/Bait/Spinner: (25 - 0.25*FL)*0.75*0.5*0.25
+                //
+                // In addition, there's roughly a 3.5 second overhead
+                // to select the fishing power, cast the bobber, and
+                // reel it back in.  (Exact overhead varies on fishing
+                // level, distance required, and direction facing, but
+                // it's all roughly that amount.)
+                //
+                //     fish_caught = time/(overhead + max_nibble/2)
+                //     delta_fish = (
+                //            time/(overhead + max_nibble_with_spinner/2) -
+                //            time/(overhead + max_nibble_without_spinner/2)
+                //     )
+                //     payback_time = purchase_price_in_fish / (
+                //            1.0/(overhead + max_nibble_with_spinner/2) -
+                //            1.0/(overhead + max_nibble_without_spinner/2)
+                //     )
+                //
+                // Assuming that every fish is a catfish, this comes
+                // out to about 42 in-game hours to earn back the 7500
+                // GP, or about 54 hours when fishing in bubbles.  So,
+                // not really worth it.
+
+                //Some(ItemId::IRIDIUM_ROD)
+                None
+            }
             Some(2) => {
                 // TODO: Handle obtaining the Deluxe Iridium Rod.  For
                 // now, returning None to indicate that there is no
