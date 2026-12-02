@@ -102,7 +102,6 @@ impl BotGoal for SecondDay {
                 .stamina_recovery_slots(2)
                 .craft_missing(true)
                 .with_exactly([
-                    ItemId::OAK_CHAIR.with_count(1),
                     ItemId::FURNACE.with_count(1),
                     ItemId::COPPER_BAR.with_count(1),
                     ItemId::COPPER_ORE.with_count(20),
@@ -232,11 +231,7 @@ impl BotGoal for SecondDay {
 
             let store_excess = InventoryGoal::empty()
                 .stamina_recovery_slots(2)
-                .with_exactly([
-                    ItemId::OAK_CHAIR,
-                    ItemId::BAMBOO_POLE,
-                    ItemId::FIBERGLASS_ROD,
-                ]);
+                .with_exactly([ItemId::BAMBOO_POLE, ItemId::FIBERGLASS_ROD]);
             if !store_excess.is_completed(game_state)? {
                 return Ok(store_excess.into());
             }

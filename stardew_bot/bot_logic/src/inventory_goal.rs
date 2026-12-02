@@ -57,6 +57,9 @@ pub struct InventoryGoal {
     /// If true, keep the best weapon in the inventory.
     with_weapon: bool,
 
+    /// If true, keep a chair in the inventory
+    with_chair: bool,
+
     /// If true, craft any items that are missing.
     craft_missing: bool,
 
@@ -124,6 +127,7 @@ impl InventoryGoal {
             stamina_recovery_slots: 0,
             with_categories: Vec::new(),
             with_weapon: false,
+            with_chair: true,
             craft_missing: false,
             tick_decided_to_gather_items: None,
         }
@@ -133,6 +137,13 @@ impl InventoryGoal {
         Self {
             stash_unspecified_items: true,
             ..Self::current()
+        }
+    }
+
+    pub fn without_chair(self) -> Self {
+        Self {
+            with_chair: false,
+            ..self
         }
     }
 
@@ -395,6 +406,16 @@ impl InventoryGoal {
         )
         .map(|item| &item.id);
 
+        let opt_chair = self
+            .with_chair
+            .then(|| {
+                inventory
+                    .iter_items()
+                    .find(|item| item.as_chair().is_some())
+                    .map(|item| &item.id)
+            })
+            .flatten();
+
         let is_desired_category = |item: &Item| -> bool {
             let explicitly_stored = matches!(
                 self.bounds.get(&item.id).map(|bounds| bounds.max),
@@ -457,6 +478,12 @@ impl InventoryGoal {
                             // keep it.
                             break 'opt_new_count None;
                         }
+                    }
+
+                    if opt_chair.map(|chair| item == chair).unwrap_or(false) {
+                        // Keep a chair in the inventory for
+                        // chair-jump movement.
+                        break 'opt_new_count None;
                     }
 
                     if current_stamina_items.contains(&item) {
@@ -546,6 +573,23 @@ impl InventoryGoal {
                         });
                     *count += item.count;
                 });
+        }
+
+        // If the player has no chair, wants one, and there's a chair
+        // we can take from the chest, then add it to the list of
+        // items to pick up.
+        //
+        // This is mainly here as a fallback in case a misclick places
+        // a chair in the chest, as chair-jumping is useful enough
+        // that we should always have a chair with us.
+        if self.with_chair && opt_chair.is_none() {
+            let opt_stored_chair = iter_chest_items()?
+                .map(|(_, _, item)| item)
+                .find(|item| item.as_chair().is_some())
+                .map(|item| &item.id);
+            if let Some(stored_chair) = opt_stored_chair {
+                chest_to_player.insert(stored_chair.clone(), 1);
+            }
         }
 
         // If the player has no weapon, wants one, and there's one
