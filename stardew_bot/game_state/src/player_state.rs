@@ -42,6 +42,7 @@ pub struct PlayerState {
 
     // Per-player game state
     pub num_unread_mail: usize,
+    pub tool_ready_for_pickup: bool,
 
     pub friendships: Vec<Friendship>,
 }
@@ -224,6 +225,7 @@ impl PlayerState {
              max_health: i32,
              is_eating: bool,
              num_unread_mail: usize,
+             tool_ready_for_pickup: bool,
              friendships: &Vec<Friendship>,
              // buffs: &Vec<Buff>
                 | {
@@ -260,6 +262,7 @@ impl PlayerState {
                     max_health,
                     is_eating,
                     num_unread_mail,
+                    tool_ready_for_pickup,
                     friendships: friendships.clone(),
                     // buffs: buffs.clone(),
                 }
@@ -406,6 +409,19 @@ impl PlayerState {
                     .value
                     .prim_cast::<usize>();
 
+                let tool_ready_for_pickup = {
+                    let upgrade_in_progress = player
+                        .toolBeingUpgraded
+                        .value
+                        .is_some();
+
+                    let days_remaining = player
+                        .daysLeftForToolUpgrade
+                        .value;
+
+                    upgrade_in_progress && (days_remaining == 0i32)
+                };
+
                 let sprite = player.sprite.value.as::<StardewValley.FarmerSprite>();
                 let timer = sprite.timer;
                 let interval = sprite.interval;
@@ -474,6 +490,7 @@ impl PlayerState {
                     max_health,
                     is_eating,
                     num_unread_mail,
+                    tool_ready_for_pickup,
                     friendships,
                     // buffs,
                 )

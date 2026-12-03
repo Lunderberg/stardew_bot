@@ -1,5 +1,5 @@
 use crate::{
-    EggFestival, Error, GiveGiftGoal, GoToActionTile, SecondDay,
+    EggFestival, Error, GiveGiftGoal, PickUpUpgradedTool, SecondDay,
     SellForCashGoal, TurnInBundlesGoal, UpgradeFishingRodGoal, UpgradeToolGoal,
 };
 use game_state::{GameState, ItemCategory, ItemId, Quality};
@@ -134,6 +134,12 @@ impl BotGoal for GenericDay {
                 .then(WaterCropsGoal::new())
                 .then(
                     ClearFarmGoal::new()
+                        .stop_time(900)
+                        .clear_expanded_trees(true),
+                )
+                .then(PickUpUpgradedTool::new())
+                .then(
+                    ClearFarmGoal::new()
                         .stop_time(2000)
                         .clear_expanded_trees(true),
                 )
@@ -148,7 +154,7 @@ impl BotGoal for GenericDay {
                 .then(WaterCropsGoal::new())
                 .then(ShipMostFishGoal::new())
                 .then(MineDelvingGoal::new())
-        } else if current_day >= 6 && game_state.daily.tool_ready_for_pickup {
+        } else if current_day >= 6 && game_state.player.tool_ready_for_pickup {
             stack
                 .then(HarvestCropsGoal::new())
                 .then(plant_crops)
@@ -173,7 +179,7 @@ impl BotGoal for GenericDay {
                     "Pam",
                     ItemId::PARSNIP.with_quality(Quality::Gold),
                 ))
-                .then(GoToActionTile::new("Blacksmith"))
+                .then(PickUpUpgradedTool::new())
                 .then(GeodeCrackingGoal::new().sell_minerals(true))
                 .then(BuyFromMerchantGoal::new(
                     "Saloon",

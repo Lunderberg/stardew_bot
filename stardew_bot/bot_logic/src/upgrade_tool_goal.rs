@@ -139,3 +139,40 @@ impl BotGoal for UpgradeToolGoal {
         }
     }
 }
+
+pub struct PickUpUpgradedTool;
+
+impl PickUpUpgradedTool {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn is_completed(&self, game_state: &GameState) -> bool {
+        !game_state.player.tool_ready_for_pickup
+    }
+}
+
+impl BotGoal for PickUpUpgradedTool {
+    fn description(&self) -> std::borrow::Cow<'static, str> {
+        "Pick up upgraded tool".into()
+    }
+
+    fn apply(
+        &mut self,
+        game_state: &GameState,
+        _actions: &mut ActionCollector,
+    ) -> Result<BotGoalResult, Error> {
+        let cleanup = MenuCloser::new();
+        if !cleanup.is_completed(game_state) {
+            return Ok(cleanup.into());
+        }
+
+        if self.is_completed(game_state) {
+            return Ok(BotGoalResult::Completed);
+        }
+
+        let pickup = GoToActionTile::new("Blacksmith")
+            .cancel_if(|game_state| !game_state.player.tool_ready_for_pickup);
+        Ok(pickup.into())
+    }
+}
