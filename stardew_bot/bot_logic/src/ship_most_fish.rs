@@ -1,6 +1,6 @@
 use itertools::Itertools as _;
 
-use crate::Error;
+use crate::{Error, SellToMerchantGoal};
 use game_state::{GameState, ItemCategory};
 
 use super::{
@@ -8,18 +8,22 @@ use super::{
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
 
-pub struct ShipMostFishGoal;
-
-impl Default for ShipMostFishGoal {
-    fn default() -> Self {
-        Self::new()
-    }
+pub struct ShipMostFishGoal {
+    sell_to_willy: bool,
 }
 
 impl ShipMostFishGoal {
-    #[allow(dead_code)]
     pub fn new() -> Self {
-        Self
+        Self {
+            sell_to_willy: false,
+        }
+    }
+
+    pub fn sell_to_willy(self, sell_to_willy: bool) -> Self {
+        Self {
+            sell_to_willy,
+            ..self
+        }
     }
 }
 
@@ -98,17 +102,25 @@ impl BotGoal for ShipMostFishGoal {
         // still have some fish in the inventory that shouldn't be
         // sold off.
         let player_inventory = game_state.player.inventory.to_hash_map();
-
-        let sell = ShipItemGoal::new(to_sell.into_iter().map(
-            |(item, num_to_sell)| {
+        let iter_target_count =
+            to_sell.into_iter().map(|(item, num_to_sell)| {
                 let current_num =
                     player_inventory.get(item).cloned().unwrap_or(0);
                 let target_num = current_num.saturating_sub(num_to_sell);
                 item.clone().as_item().with_count(target_num)
-            },
-        ));
-        if !sell.is_completed(game_state) {
-            return Ok(sell.into());
+            });
+
+        if self.sell_to_willy {
+            let sell = SellToMerchantGoal::new("Buy Fish")
+                .sell_down_to(iter_target_count);
+            if !sell.is_completed(game_state) {
+                return Ok(sell.into());
+            }
+        } else {
+            let sell = ShipItemGoal::new(iter_target_count);
+            if !sell.is_completed(game_state) {
+                return Ok(sell.into());
+            }
         }
 
         Ok(BotGoalResult::Completed)

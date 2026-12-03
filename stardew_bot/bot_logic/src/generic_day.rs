@@ -137,6 +137,7 @@ impl BotGoal for GenericDay {
                         .stop_time(900)
                         .clear_expanded_trees(true),
                 )
+                .then(ShipMostFishGoal::new().sell_to_willy(true))
                 .then(PickUpUpgradedTool::new())
                 .then(
                     ClearFarmGoal::new()
