@@ -308,6 +308,7 @@ impl BotGoal for ClearFarmGoal {
         let farm = game_state.get_room("Farm")?;
         let player = &game_state.player;
         let opt_axe = game_state.current_axe()?;
+        let opt_pickaxe = game_state.current_pickaxe()?;
 
         // First, prioritize clearing out clutter that is along the
         // fastest route from the FarmHouse to any of the warps
@@ -359,6 +360,8 @@ impl BotGoal for ClearFarmGoal {
             .filter_map(|(tile, tool)| {
                 let tool = if tool == ItemId::AXE {
                     opt_axe?.clone()
+                } else if tool == ItemId::PICKAXE {
+                    opt_pickaxe?.clone()
                 } else {
                     tool
                 };
@@ -400,7 +403,7 @@ impl BotGoal for ClearFarmGoal {
         // Pick up the items that we'll need for the rest of the goal.
         // Anything else gets stashed away.
         let goal = InventoryGoal::current()
-            .with(ItemId::PICKAXE)
+            .with(opt_pickaxe.into_iter().cloned())
             .with(opt_axe.into_iter().cloned())
             .with(ItemId::SCYTHE)
             .with(ItemId::HOE)

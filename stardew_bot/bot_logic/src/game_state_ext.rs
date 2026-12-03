@@ -50,6 +50,8 @@ pub trait GameStateExt {
 
     fn current_axe(&self) -> Result<Option<&ItemId>, Error>;
 
+    fn current_pickaxe(&self) -> Result<Option<&ItemId>, Error>;
+
     fn global_pathfinding(&self) -> GlobalPathfinding<'_>;
 }
 
@@ -233,17 +235,17 @@ impl GameStateExt for GameState {
     }
 
     fn current_axe(&self) -> Result<Option<&ItemId>, Error> {
-        let opt_axe =
-            self.iter_accessible_items()?
-                .map(|item| &item.id)
-                .find(|&id| {
-                    id == &ItemId::AXE
-                        || id == &ItemId::COPPER_AXE
-                        || id == &ItemId::IRON_AXE
-                        || id == &ItemId::GOLD_AXE
-                        || id == &ItemId::IRIDIUM_AXE
-                });
-        Ok(opt_axe)
+        Ok(self
+            .iter_accessible_items()?
+            .map(|item| &item.id)
+            .find(|&id| ItemId::AXES.iter().any(|axe| id == axe)))
+    }
+
+    fn current_pickaxe(&self) -> Result<Option<&ItemId>, Error> {
+        Ok(self
+            .iter_accessible_items()?
+            .map(|item| &item.id)
+            .find(|&id| ItemId::PICKAXES.iter().any(|pickaxe| id == pickaxe)))
     }
 
     fn global_pathfinding(&self) -> GlobalPathfinding<'_> {
