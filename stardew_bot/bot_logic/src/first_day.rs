@@ -6,8 +6,8 @@ use itertools::Itertools as _;
 
 use crate::{
     ActivateTile, ClearTreeGoal, Error, GameAction, GiveGiftGoal, GoToRoomGoal,
-    LocationExt as _, PickUpFurnitureGoal, bot_logic::BotInterrupt,
-    predictors::FarmCoalRockPredictor,
+    LocationExt as _, PickUpFurnitureGoal, UpgradeBackpackGoal,
+    bot_logic::BotInterrupt, predictors::FarmCoalRockPredictor,
 };
 use game_state::{
     CropPhase, GameState, ItemCategory, ItemId, ObjectKind, Season, Timestamp,
@@ -16,9 +16,9 @@ use game_state::{
 
 use super::{
     BuyFromMerchantGoal, ClayFarmingGoal, ClearFarmGoal, CollectNearbyItems,
-    ExpandStorageInterrupt, GameStateExt as _, GoToActionTile,
-    MaintainStaminaGoal, MenuCloser, MovementGoal, PlantCropsGoal,
-    SellToMerchantGoal, ShipItemGoal, UseItemOnTile,
+    ExpandStorageInterrupt, GameStateExt as _, MaintainStaminaGoal, MenuCloser,
+    MovementGoal, PlantCropsGoal, SellToMerchantGoal, ShipItemGoal,
+    UseItemOnTile,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult, LogicStack},
 };
 
@@ -140,6 +140,11 @@ impl BotGoal for FirstDay {
         let goal = MaintainStaminaGoal::new();
         if !goal.is_completed(game_state)? {
             return Ok(goal.into());
+        }
+
+        let cleanup = MenuCloser::new();
+        if !cleanup.is_completed(game_state) {
+            return Ok(cleanup.into());
         }
 
         let clay_farming = ClayFarmingGoal::new()
@@ -293,24 +298,9 @@ impl BotGoal for FirstDay {
             return Ok(clay_farming.into());
         }
 
-        if player.inventory.items.len() < 24 && current_money > 2000 {
-            if let Some(menu) = game_state.dialogue_menu() {
-                let Some(pixel) = menu.response_pixel("Purchase") else {
-                    return Ok(MenuCloser::new().into());
-                };
-
-                actions.do_action(GameAction::MouseOverPixel(pixel));
-                actions.do_action(GameAction::LeftClick);
-                return Ok(BotGoalResult::InProgress);
-            } else {
-                let goal = GoToActionTile::new("BuyBackpack");
-                return Ok(goal.into());
-            }
-        }
-        if let Some(menu) = game_state.dialogue_menu()
-            && menu.responses.is_empty()
-        {
-            return Ok(MenuCloser::new().into());
+        let backpack = UpgradeBackpackGoal::new();
+        if !backpack.is_completed(game_state) {
+            return Ok(backpack.into());
         }
 
         // Includes buying seeds as necessary.  Which, given that

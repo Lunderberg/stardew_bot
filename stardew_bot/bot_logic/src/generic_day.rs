@@ -1,6 +1,7 @@
 use crate::{
     EggFestival, Error, GiveGiftGoal, PickUpUpgradedTool, SecondDay,
-    SellForCashGoal, TurnInBundlesGoal, UpgradeFishingRodGoal, UpgradeToolGoal,
+    SellForCashGoal, TurnInBundlesGoal, UpgradeBackpackGoal,
+    UpgradeFishingRodGoal, UpgradeToolGoal,
 };
 use game_state::{GameState, ItemCategory, ItemId, Quality};
 
@@ -139,6 +140,7 @@ impl BotGoal for GenericDay {
                 )
                 .then(ShipMostFishGoal::new().sell_to_willy(true))
                 .then(PickUpUpgradedTool::new())
+                .then(UpgradeBackpackGoal::new().second_upgrade())
                 .then(
                     ClearFarmGoal::new()
                         .stop_time(2000)
