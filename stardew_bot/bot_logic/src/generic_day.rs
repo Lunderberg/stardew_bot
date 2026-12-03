@@ -135,12 +135,16 @@ impl BotGoal for GenericDay {
                 .then(WaterCropsGoal::new())
                 .then(
                     ClearFarmGoal::new()
-                        .stop_time(900)
+                        .stop_time(1200)
                         .clear_expanded_trees(true),
                 )
                 .then(ShipMostFishGoal::new().sell_to_willy(true))
                 .then(PickUpUpgradedTool::new())
                 .then(UpgradeBackpackGoal::new().second_upgrade())
+                .then(BuyFromMerchantGoal::new(
+                    "Saloon",
+                    ItemId::SALAD.with_count(20),
+                ))
                 .then(
                     ClearFarmGoal::new()
                         .stop_time(2000)
