@@ -181,8 +181,25 @@ impl BotGoal for UseItemOnTile {
             return Ok(goal.into());
         }
 
-        actions.do_action(GameAction::MouseOverTile(self.tile));
-        if game_state.inputs.mouse_tile_location == self.tile {
+        let mouse_tile = if is_scythe && player_tile == self.tile {
+            // If we click the mouse over the same tile that the
+            // player occupies, the scythe will be swung in whichever
+            // direction the player is currently facing.  If the
+            // player is near the edge of a tile, this can mean that
+            // the scythe's arc doesn't actually cover the center of
+            // the tile.  Therefore, adjust the mouse position such
+            // that the player will swing the scythe in the direction
+            // of the center of the specified tile.
+            let tile_pos: Vector<f32> = self.tile.into();
+            let direction =
+                (tile_pos - player.center_pos()).closest_cardinal_direction();
+            player_tile + direction.offset()
+        } else {
+            self.tile
+        };
+
+        actions.do_action(GameAction::MouseOverTile(mouse_tile));
+        if game_state.inputs.mouse_tile_location == mouse_tile {
             self.item_used = true;
             let wait_for_animation_cancel = {
                 let id = &self.item.id.item_id;
