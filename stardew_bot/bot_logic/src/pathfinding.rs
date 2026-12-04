@@ -1168,7 +1168,11 @@ impl TileCostRules {
         statics: &StaticState,
     ) -> TileMap<TileCosts> {
         // Collect all the tile costs into a single TileMap
-        let mut map = location.blocked.map(|_| TileCosts::open());
+        let is_mineshaft = location.mineshaft_details.is_some();
+        let mut map = location.blocked.map(|_| TileCosts {
+            chairable: !is_mineshaft,
+            ..TileCosts::open()
+        });
 
         self.movement_cost_component(location, statics).for_each(
             |(tile, component)| {
