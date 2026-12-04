@@ -1,6 +1,6 @@
 use crate::{
     EggFestival, Error, GiveGiftGoal, PickUpUpgradedTool, SecondDay,
-    SellForCashGoal, TurnInBundlesGoal, UpgradeBackpackGoal,
+    SellForCashGoal, StepCountForLuck, TurnInBundlesGoal, UpgradeBackpackGoal,
     UpgradeFishingRodGoal, UpgradeToolGoal,
 };
 use game_state::{GameState, ItemCategory, ItemId, Quality};
@@ -131,27 +131,25 @@ impl BotGoal for GenericDay {
                 .then(harvest)
         } else if current_day == 4 {
             stack
-                .then(HarvestCropsGoal::new())
-                .then(WaterCropsGoal::new())
-                .then(
-                    ClearFarmGoal::new()
-                        .stop_time(1200)
-                        .clear_expanded_trees(true),
-                )
+                .then(FishingGoal::new(FishingLocation::Lake).stop_time(1200))
                 .then(ShipMostFishGoal::new().sell_to_willy(true))
                 .then(PickUpUpgradedTool::new())
                 .then(UpgradeBackpackGoal::new().second_upgrade())
                 .then(BuyFromMerchantGoal::new(
                     "Saloon",
-                    ItemId::SALAD.with_count(20),
+                    ItemId::SALAD.with_count(30),
                 ))
+                .then(HarvestCropsGoal::new())
+                .then(WaterCropsGoal::new())
                 .then(
                     ClearFarmGoal::new()
-                        .stop_time(2000)
+                        .stop_time(2300)
                         .clear_expanded_trees(true),
                 )
                 .then(ExpandTreeFarm::new())
+                .then(StepCountForLuck::new())
                 .then(ClearFarmGoal::new().clear_expanded_trees(true))
+                .then(FishingGoal::new(FishingLocation::Ocean))
         } else if current_day == 5
             || (current_day > 5
                 && game_state.globals.lowest_mine_level_reached < 40)
