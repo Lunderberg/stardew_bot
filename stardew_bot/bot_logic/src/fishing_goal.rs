@@ -4,9 +4,9 @@ use geometry::{CardinalDirection, Vector};
 use itertools::Either;
 
 use crate::{
-    BuyFromMerchantGoal, Error, FishInBubbles, GameAction, GameStateExt as _,
-    InventoryGoal, LoadUpFishingRod, MaintainStaminaGoal, MenuCloser,
-    SelectItemGoal, SellToMerchantGoal, StepCountForLuck, UseItem,
+    BuyFromMerchantGoal, DiscardItemGoal, Error, FishInBubbles, GameAction,
+    GameStateExt as _, InventoryGoal, LoadUpFishingRod, MaintainStaminaGoal,
+    MenuCloser, SelectItemGoal, SellToMerchantGoal, StepCountForLuck, UseItem,
     UseItemOnTile, WaitUntilTimeOfDay,
 };
 use game_state::{
@@ -208,7 +208,8 @@ impl BotGoal for FishingGoal {
             .flat_map(|loc| loc.objects.iter().map(move |obj| (loc, obj)))
             .find(|(_, obj)| obj.kind.as_bait_maker().is_some());
 
-        let inventory = &game_state.player.inventory;
+        let player = &game_state.player;
+        let inventory = &player.inventory;
         let has_bait_maker = inventory.contains(&ItemId::BAIT_MAKER);
         let opt_current_pole = game_state
             .iter_accessible_items()?
@@ -225,7 +226,7 @@ impl BotGoal for FishingGoal {
         if let Some(pole) = opt_current_pole {
             preparation = preparation.with(pole.clone());
         }
-        if game_state.player.skills.fishing_level() >= 6 {
+        if player.skills.fishing_level() >= 6 {
             // This check is a bit generous, since having a sufficient
             // fishing level is no guarantee that we have the Iridium
             // Rod.  However, if we don't already have it, we'll
@@ -235,11 +236,13 @@ impl BotGoal for FishingGoal {
                 matches!(item.category, Some(ItemCategory::Tackle))
             });
         }
-        if game_state.player.room_name == "Farm" {
+        if player.room_name == "Farm" {
             preparation = preparation
                 .stamina_recovery_slots(2)
                 .otherwise_empty()
                 .craft_missing(true)
+                .with(ItemId::BAIT.with_count(200))
+                .with(ItemId::DELUXE_BAIT.with_count(200))
                 .with_exactly(
                     ItemId::BAIT_MAKER
                         .with_count(opt_bait_maker.is_none() as usize),
@@ -300,6 +303,11 @@ impl BotGoal for FishingGoal {
             return Ok(organization.into());
         }
 
+        let in_game_time = game_state.globals.in_game_time;
+        let fishing_rod = current_pole
+            .as_fishing_rod()
+            .expect("Guarded by earlier as_fishing_rod.is_some() check");
+
         // Load bait into fishing pole, if bait is available and the
         // fishing pole can use bait.
         let goal = LoadUpFishingRod::new().bait(
@@ -309,16 +317,23 @@ impl BotGoal for FishingGoal {
                 .map(|preferred_fish| {
                     ItemId::TARGETED_BAIT.with_subtype(preferred_fish)
                 })
-                .unwrap_or(ItemId::BAIT),
+                .unwrap_or_else(|| {
+                    if player.inventory.contains(&ItemId::DELUXE_BAIT)
+                        || fishing_rod
+                            .bait
+                            .as_ref()
+                            .map(|bait| bait.id == ItemId::DELUXE_BAIT)
+                            .unwrap_or(false)
+                    {
+                        ItemId::DELUXE_BAIT
+                    } else {
+                        ItemId::BAIT
+                    }
+                }),
         );
         if !goal.is_completed(game_state) {
             return Ok(goal.into());
         }
-
-        let in_game_time = game_state.globals.in_game_time;
-        let fishing_rod = current_pole
-            .as_fishing_rod()
-            .expect("Guarded by earlier as_fishing_rod.is_some() check");
 
         if fishing_rod.num_attachment_slots > 0 {
             let opt_bait = fishing_rod.bait.as_ref();
@@ -356,7 +371,7 @@ impl BotGoal for FishingGoal {
         if !goal.is_completed(game_state)? {
             return Ok(goal.into());
         }
-        if game_state.player.current_stamina < 10.0 {
+        if player.current_stamina < 10.0 {
             return Ok(BotGoalResult::Completed);
         }
 
@@ -439,8 +454,7 @@ impl BotGoal for FishingGoal {
             return Ok(movement.into());
         }
 
-        if let Some(item) = game_state
-            .player
+        if let Some(item) = player
             .inventory
             .iter_items()
             .find(|item| matches!(item.category, Some(ItemCategory::Book)))

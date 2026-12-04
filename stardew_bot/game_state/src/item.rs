@@ -203,6 +203,7 @@ impl ItemId {
     pub const IRIDIUM_ROD: Self = Self::new_const("(T)IridiumRod");
 
     pub const BAIT: Self = Self::new_const("(O)685");
+    pub const DELUXE_BAIT: Self = Self::new_const("(O)DeluxeBait");
     pub const TARGETED_BAIT: Self = Self::new_const("(O)SpecificBait");
 
     pub const SPINNER: Self = Self::new_const("(O)686");
