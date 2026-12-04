@@ -468,6 +468,15 @@ impl BotGoal for FishingGoal {
             return Ok(read.into());
         }
 
+        if player.inventory.num_empty_slots() < 4
+            && let Some(junk) = player
+                .inventory
+                .iter_items()
+                .find(|item| matches!(item.category, Some(ItemCategory::Junk)))
+        {
+            return Ok(DiscardItemGoal::new(junk.id.clone()).into());
+        }
+
         if self.stop_time > Timestamp::new(2530)
             && in_game_time > Timestamp::new(2000)
         {
