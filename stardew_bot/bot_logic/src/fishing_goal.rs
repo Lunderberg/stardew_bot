@@ -385,6 +385,11 @@ impl BotGoal for FishingGoal {
                         || bubbles.bubble_tile.down > 41
                 },
             )?,
+            FishingLocation::Lake => {
+                FishInBubbles::choose_bubbles(game_state, ["Mountain"], |_| {
+                    true
+                })?
+            }
             _ => None,
         };
 
