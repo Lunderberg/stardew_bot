@@ -608,7 +608,7 @@ impl MineDelvingGoal {
 
         let prepare = InventoryGoal::empty()
             .room("Mine")
-            .with(ItemId::PICKAXE)
+            .with(game_state.current_pickaxe()?.cloned())
             .stamina_recovery_slots(2)
             .with_weapon()
             .with(ItemId::CHERRY_BOMB.clone().with_count(1000))
@@ -684,7 +684,9 @@ impl MineDelvingGoal {
 
         let organization = OrganizeInventoryGoal::new(|item| {
             use super::SortedInventoryLocation as Loc;
-            if item.as_weapon().is_some() || item == &ItemId::PICKAXE {
+            if item.as_weapon().is_some()
+                || ItemId::PICKAXES.iter().any(|pickaxe| pickaxe == item)
+            {
                 Loc::HotBarLeft
             } else if item.gp_per_stamina().is_some() {
                 Loc::HotBarRight
@@ -908,7 +910,7 @@ impl BotGoal for MineDelvingGoal {
             .filter(|item| item.count > 0);
 
             let prepare = InventoryGoal::new(!self.keep_previous_inventory)
-                .with(ItemId::PICKAXE)
+                .with(game_state.current_pickaxe()?.cloned())
                 .with(ItemId::HOE)
                 .with_exactly(iter_items_to_transfer)
                 .stamina_recovery_slots(6)

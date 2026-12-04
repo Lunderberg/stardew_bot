@@ -834,8 +834,11 @@ impl BotGoal for PlantCropsGoal {
 
         let (tile, opt_item): (Vector<isize>, Option<ItemId>) =
             if distances.is_none(tile) {
-                let clearable_tiles =
-                    farm.collect_clearable_tiles(Some(&ItemId::SCYTHE))?;
+                let clearable_tiles = farm.collect_clearable_tiles(
+                    Some(&ItemId::SCYTHE),
+                    game_state.current_pickaxe()?,
+                    game_state.current_axe()?,
+                )?;
                 obstructed_pathfinding
                     .path_between(initial_tile, tile)?
                     .into_iter()

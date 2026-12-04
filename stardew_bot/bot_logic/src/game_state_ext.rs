@@ -230,8 +230,10 @@ impl GameStateExt for GameState {
         let current_room = self.current_room()?;
         let opt_weapon = best_weapon(self.player.inventory.iter_items())
             .map(|item| &item.id);
+        let opt_pickaxe = self.current_pickaxe()?;
+        let opt_axe = self.current_axe()?;
 
-        current_room.collect_clearable_tiles(opt_weapon)
+        current_room.collect_clearable_tiles(opt_weapon, opt_pickaxe, opt_axe)
     }
 
     fn current_axe(&self) -> Result<Option<&ItemId>, Error> {
@@ -306,6 +308,8 @@ pub trait LocationExt {
     fn collect_clearable_tiles(
         &self,
         opt_weapon: Option<&ItemId>,
+        opt_pickaxe: Option<&ItemId>,
+        opt_axe: Option<&ItemId>,
     ) -> Result<HashMap<Vector<isize>, Option<ItemId>>, Error>;
 
     fn pathfinding<'a>(&'a self, statics: &'a StaticState) -> Pathfinding<'a>;
@@ -351,11 +355,13 @@ impl LocationExt for Location {
     fn collect_clearable_tiles(
         &self,
         opt_weapon: Option<&ItemId>,
+        opt_pickaxe: Option<&ItemId>,
+        opt_axe: Option<&ItemId>,
     ) -> Result<HashMap<Vector<isize>, Option<ItemId>>, Error> {
         let iter_clearable_obj = self.objects.iter().filter_map(|obj| {
             let opt_tool = match &obj.kind {
-                ObjectKind::Stone(_) => Some(ItemId::PICKAXE),
-                ObjectKind::Wood => Some(ItemId::AXE),
+                ObjectKind::Stone(_) => opt_pickaxe.cloned(),
+                ObjectKind::Wood => opt_axe.cloned(),
 
                 ObjectKind::Fiber
                 | ObjectKind::Grass
@@ -381,7 +387,7 @@ impl LocationExt for Location {
             .iter()
             .filter_map(|clump| {
                 let tool = match &clump.kind {
-                    ResourceClumpKind::MineBoulder => Some(ItemId::PICKAXE),
+                    ResourceClumpKind::MineBoulder => opt_pickaxe.cloned(),
                     _ => None,
                 }?;
                 Some(
