@@ -1227,9 +1227,7 @@ impl LocalMovement {
     }
 
     pub fn reachable(&self, initial: Vector<isize>) -> TileMap<bool> {
-        let walkable = self.walkable();
-
-        let mut reachable = walkable.map(|_| false);
+        let mut reachable = self.map.map(|_| false);
         if reachable.in_bounds(initial) {
             reachable[initial] = true;
         }
@@ -1241,29 +1239,35 @@ impl LocalMovement {
             // approximation for now.
             for dir in Direction::iter() {
                 let adj = tile + dir.offset();
-                if !dir.is_cardinal()
-                    && !self
-                        .map
-                        .get(adj)
-                        .map(|details| details.chairable)
-                        .unwrap_or(false)
-                {
+                if !reachable.is_unset(adj) {
+                    continue;
+                }
+
+                let (walkable, chairable) = {
+                    let tile_details = &self.map[adj];
+                    (tile_details.cost.is_some(), tile_details.chairable)
+                };
+
+                if !dir.is_cardinal() && !chairable {
                     // But if we're moving diagonally, at least make
                     // sure that the diagonal movement allows chair
                     // placement.
                     continue;
                 }
 
-                if reachable.in_bounds(adj) && !reachable[adj] {
-                    if walkable[adj] {
-                        // The player may walk through this tile.
-                        reachable[adj] = true;
-                        to_visit.push(adj);
-                    } else if self.movement_rules.include_border {
-                        // The player may interact with this tile, but
-                        // may not walk through it.
-                        reachable[adj] = true;
-                    }
+                if walkable && (dir.is_cardinal() || chairable) {
+                    // The player may move from `tile` to `adj`.
+                    // Therefore `adj` is reachable, and other tiles
+                    // may be reachable through it.
+                    reachable[adj] = true;
+                    to_visit.push(adj);
+                } else if self.movement_rules.include_border {
+                    // The player may not walk onto this tile, but can
+                    // interact with it, and we are checking
+                    // reachability for interactions.  Therefore,
+                    // `adj` is reachable, but other tiles should not
+                    // be transitively searched through it.
+                    reachable[adj] = true;
                 }
             }
         }
