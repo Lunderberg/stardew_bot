@@ -556,7 +556,8 @@ impl Item {
         &'a self,
         object_data: &'a HashMap<ItemId, ObjectData>,
     ) -> PrintableItem<'a> {
-        let data = object_data.get(&self.id);
+        let data =
+            object_data.get(&self.id.clone().with_quality(Quality::Normal));
         PrintableItem { item: self, data }
     }
 }

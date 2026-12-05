@@ -340,7 +340,7 @@ impl StardewBot {
                                         &game_state.statics.object_data,
                                     );
 
-                                    print!("\t\t{done_char} {item}");
+                                    println!("\t\t{done_char} {item}");
                                 }
                             }
                         });
