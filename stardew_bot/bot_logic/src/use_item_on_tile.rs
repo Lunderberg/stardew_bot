@@ -88,7 +88,7 @@ impl BotGoal for UseItemOnTile {
             // diagonals.  This case won't typically hit the
             // threshold, and will instead be cancelled based on tile
             // adjacency.
-            1.4
+            1.5
         };
         let movement = MovementGoal::new(self.room.clone(), self.tile.into())
             .with_tolerance(threshold);

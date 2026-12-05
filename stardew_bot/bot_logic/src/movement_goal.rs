@@ -587,25 +587,13 @@ impl LocalMovementGoal {
         let target_tile: Vector<isize> =
             self.target_position.map(|x| x.round() as isize);
 
-        let target_tiles: [Option<Vector<isize>>; 9] =
-            std::array::from_fn(|i| {
-                let offset = Vector::new((i % 3) as isize, (i / 3) as isize);
-                let tile = target_tile + offset;
-                let use_as_target = if tile == target_tile {
-                    self.tolerance <= 1.0
-                } else {
-                    tile.map(|i| i as f32).dist(self.target_position)
-                        < self.tolerance
-                };
-                use_as_target.then(|| tile)
-            });
-
         let map = location
             .pathfinding(&game_state.statics)
             .clear_breakables(self.can_clear_breakables(game_state))
             .allow_chair_jump()
             .npc_proximity_cost(300)
-            .direction_map(target_tiles);
+            .include_border(self.tolerance >= 1.0)
+            .direction_map(target_tile);
 
         Ok(map)
     }

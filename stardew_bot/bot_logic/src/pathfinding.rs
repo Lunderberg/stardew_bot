@@ -1458,6 +1458,10 @@ impl LocalMovement {
             ..
         } = *entry;
 
+        let is_tool_swing = prev_dist == 0
+            && self.movement_rules.include_border
+            && matches!(self.search_dir, SearchDirection::Reverse);
+
         let iter_walking = Direction::iter()
             .filter(|dir| match self.movement_rules.kind {
                 MovementKind::Cardinal => dir.is_cardinal(),
@@ -1481,13 +1485,20 @@ impl LocalMovement {
                         ) && check_tile(
                             prev_tile + Vector::new(offset.right, 0),
                         )));
-                is_accessible
+                is_tool_swing
+                    || is_accessible
                     || (self.movement_rules.include_border && !is_walkable)
             })
             .map(move |dir| {
                 let new_tile = prev_tile + dir.offset();
 
-                let tile_dist = if dir.is_cardinal() { 1000 } else { 1414 };
+                let tile_dist = if is_tool_swing {
+                    10
+                } else if dir.is_cardinal() {
+                    1000
+                } else {
+                    1414
+                };
                 let opt_additional_cost =
                     self.map.get(new_tile).and_then(|details| details.cost);
                 let additional_cost = opt_additional_cost.unwrap_or(0);
