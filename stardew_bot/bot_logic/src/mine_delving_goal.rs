@@ -1114,6 +1114,7 @@ impl BotGoal for MineSingleLevel {
             };
 
             let num_monsters = iter_monsters().count();
+            let game_tick = game_state.globals.game_tick;
 
             let player_pos = game_state.player.center_pos();
             let monster_pos = iter_monsters()
@@ -1135,6 +1136,7 @@ impl BotGoal for MineSingleLevel {
                             .filter(|character| character.is_monster())
                             .count();
                         current_num_monsters != num_monsters
+                            || game_tick + 60 < game_state.globals.game_tick
                     });
             return Ok(goal.into());
         } else {
