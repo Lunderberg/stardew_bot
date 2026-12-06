@@ -1421,17 +1421,41 @@ impl BotGoal for ChairJumpGoal {
                             ),
                             _ => None,
                         }
-                    }))
-                    .flat_map(|p| {
-                        [Vector::zero(), CardinalDirection::North.offset()]
-                            .into_iter()
-                            .map(move |offset| p + offset)
-                    }),
+                    })),
             )
             .for_each(|tile| {
                 safe_click
                     .iter_mut()
-                    .filter(|(adj, _)| *adj == tile)
+                    .filter(|(adj, _)| {
+                        let adj = *adj;
+
+                        // When determining how to handle a right-click,
+                        //
+                        // 1. Activate the hovered tile.
+                        //
+                        // 2. Activate the tile to South of the
+                        //    hovered tile, if the player is facing in
+                        //    that direction.
+                        //
+                        // 3. Rotate the selected chair.
+                        //
+                        // 4. Activate the tile to South of the
+                        //    hovered tile, if the player is facing in
+                        //    that direction.
+                        //
+                        // Since we want to rotate the chair, we need
+                        // to ensure that neither (1) nor (2) occurs.
+                        // (2) can divert a right-click away from the
+                        // tile to the North of an obstruction, but
+                        // (4) cannot, which is why there's an
+                        // asymmetry between north/south.
+
+                        let offset = tile - player_tile;
+                        adj == tile
+                            || (adj + Direction::South.offset() == tile
+                                && offset.dot(player.facing.offset()) >= 0
+                                && offset.down.abs() <= 1)
+                    })
                     .for_each(|(_, is_safe)| {
                         *is_safe = false;
                     });
