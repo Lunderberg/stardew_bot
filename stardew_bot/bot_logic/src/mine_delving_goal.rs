@@ -719,6 +719,12 @@ impl MineDelvingGoal {
             return Ok(BotGoalResult::Completed);
         }
 
+        if let Some(goals) =
+            KeyEventInterrupt::unlock_community_center(game_state)
+        {
+            return Ok(goals.into());
+        }
+
         // If there's anything to prepare before going down, do so.
         // The check for the `mine_elevator_menu` is to avoid an edge
         // case that occurs if the furnaces finish smelting at the
