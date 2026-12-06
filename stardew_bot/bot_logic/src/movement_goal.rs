@@ -1402,13 +1402,14 @@ impl BotGoal for ChairJumpGoal {
                     .chain(
                         loc.objects
                             .iter()
-                            .filter(|obj| {
-                                matches!(
-                                    obj.kind,
-                                    ObjectKind::Tree(_)
-                                        | ObjectKind::FruitTree(_)
-                                        | ObjectKind::Chest(_),
-                                )
+                            .filter(|obj| match &obj.kind {
+                                ObjectKind::Tree(_)
+                                | ObjectKind::FruitTree(_)
+                                | ObjectKind::Chest(_) => true,
+                                ObjectKind::HoeDirt(hoe_dirt) => {
+                                    hoe_dirt.can_harvest()
+                                }
+                                _ => false,
                             })
                             .map(|obj| obj.tile),
                     )
