@@ -12,7 +12,9 @@ use super::{
 
 pub struct CollectNearbyItems {
     previous_trigger: Option<i32>,
-    search_radius: f32,
+    /// If Some, will search for nearby items within the specified
+    /// radius.  If None, will use the magnetic radius based on the
+    search_radius: Option<f32>,
     cluster_search_radius: f32,
     cluster_radius: f32,
     min_items_in_cluster: usize,
@@ -33,7 +35,7 @@ impl CollectNearbyItems {
     pub fn new() -> Self {
         Self {
             previous_trigger: None,
-            search_radius: 2.10,
+            search_radius: None,
             cluster_search_radius: 10.0,
             cluster_radius: 2.5,
             min_items_in_cluster: 3,
@@ -43,9 +45,24 @@ impl CollectNearbyItems {
     #[allow(dead_code)]
     pub fn with_search_radius(self, search_radius: f32) -> Self {
         Self {
-            search_radius,
+            search_radius: Some(search_radius),
             ..self
         }
+    }
+
+    /// The search radius, in tiles, between the player and the debris
+    /// to be picked up.
+    fn search_radius(&self, game_state: &GameState) -> f32 {
+        self.search_radius.unwrap_or_else(|| {
+            let bonus_pixels = game_state
+                .player
+                .equipment
+                .iter()
+                .map(|item| item.id.bonus_magnetism_pixels())
+                .sum::<isize>();
+            let magnetic_radius = 2.0 + (bonus_pixels as f32) / 64.0;
+            magnetic_radius + 0.1
+        })
     }
 
     fn iter_items_within_radius(
@@ -132,7 +149,7 @@ impl CollectNearbyItems {
 
 impl BotInterrupt for CollectNearbyItems {
     fn description(&self) -> std::borrow::Cow<'_, str> {
-        format!("Collect items within {} tiles", self.search_radius).into()
+        "Collect nearby items".into()
     }
 
     fn check(
@@ -147,9 +164,10 @@ impl BotInterrupt for CollectNearbyItems {
             return Ok(None);
         }
 
-        let goal_dist = 1.55;
+        let search_radius = self.search_radius(game_state);
+        let goal_dist = search_radius - 0.55;
         let goal = WalkTowardDebris {
-            search_radius_squared: self.search_radius * self.search_radius,
+            search_radius_squared: search_radius * search_radius,
             goal_dist_squared: goal_dist * goal_dist,
         };
 
@@ -165,7 +183,7 @@ impl BotInterrupt for CollectNearbyItems {
                 // movement goal will terminate immediately.
                 // Therefore, skip these cases.
                 let dist = game_state.player.center_pos().dist(*cluster);
-                dist > self.search_radius
+                dist > search_radius
             })
             .map(|cluster| {
                 MovementGoal::new(game_state.player.room_name.clone(), cluster)

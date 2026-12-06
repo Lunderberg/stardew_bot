@@ -613,3 +613,11 @@ impl PlayerSkills {
         Self::xp_to_level(self.farming_xp + upcoming_xp)
     }
 }
+
+impl Equipment {
+    pub fn iter(&self) -> impl Iterator<Item = &'_ Item> + '_ {
+        [&self.left_ring, &self.right_ring, &self.boots]
+            .into_iter()
+            .flatten()
+    }
+}
