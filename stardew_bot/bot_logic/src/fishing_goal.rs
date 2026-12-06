@@ -4,10 +4,10 @@ use geometry::{CardinalDirection, Vector};
 use itertools::Either;
 
 use crate::{
-    BuyFromMerchantGoal, DiscardItemGoal, Error, FishInBubbles, GameAction,
-    GameStateExt as _, InventoryGoal, LoadUpFishingRod, MaintainStaminaGoal,
-    MenuCloser, SelectItemGoal, SellToMerchantGoal, StepCountForLuck, UseItem,
-    UseItemOnTile, WaitUntilTimeOfDay,
+    BuyFromMerchantGoal, DiscardItemGoal, EquipGear, Error, FishInBubbles,
+    GameAction, GameStateExt as _, InventoryGoal, LoadUpFishingRod,
+    MaintainStaminaGoal, MenuCloser, SelectItemGoal, SellToMerchantGoal,
+    StepCountForLuck, UseItem, UseItemOnTile, WaitUntilTimeOfDay,
 };
 use game_state::{
     GameState, Inventory, Item, ItemCategory, ItemId, Key, TimeDelta, Timestamp,
@@ -466,6 +466,11 @@ impl BotGoal for FishingGoal {
         {
             let read = UseItem::new(item.id.clone());
             return Ok(read.into());
+        }
+
+        let equip_gear = EquipGear::new();
+        if !equip_gear.is_completed(game_state) {
+            return Ok(equip_gear.into());
         }
 
         if player.inventory.num_empty_slots() < 4

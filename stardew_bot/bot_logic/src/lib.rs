@@ -174,3 +174,6 @@ pub use sell_for_cash_goal::*;
 
 mod egg_festival;
 pub use egg_festival::*;
+
+mod equip_gear;
+pub use equip_gear::*;

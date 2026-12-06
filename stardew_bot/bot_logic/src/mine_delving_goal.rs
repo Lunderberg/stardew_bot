@@ -4,9 +4,10 @@ use geometry::{Direction, Vector};
 use itertools::{Either, Itertools as _};
 
 use crate::{
-    ActivateTile, CraftItemGoal, Error, GameAction, GameStateExt as _,
-    InventoryGoal, ItemIterExt as _, MaintainStaminaGoal, MovementGoal,
-    UseItemOnTile, bot_logic::LogicStackItem,
+    ActivateTile, CraftItemGoal, EquipGear, Error, GameAction,
+    GameStateExt as _, InventoryGoal, ItemIterExt as _, KeyEventInterrupt,
+    MaintainStaminaGoal, MovementGoal, UseItemOnTile,
+    bot_logic::LogicStackItem,
 };
 use game_state::{
     GameState, ItemCategory, ItemId, MineralKind, ObjectKind, SeededRng,
@@ -988,6 +989,11 @@ impl BotGoal for MineSingleLevel {
             // confirmation.
             actions.do_action(GameAction::ConfirmMenu);
             return Ok(BotGoalResult::InProgress);
+        }
+
+        let equip_gear = EquipGear::new();
+        if !equip_gear.is_completed(game_state) {
+            return Ok(equip_gear.into());
         }
 
         let clearable_tiles = game_state.collect_clearable_tiles()?;

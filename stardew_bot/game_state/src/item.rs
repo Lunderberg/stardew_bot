@@ -288,6 +288,11 @@ impl ItemId {
 
     pub const OAK_CHAIR: Self = Self::new_const("(F)0");
 
+    pub const SMALL_MAGNET_RING: Self = Self::new_const("(O)518");
+    pub const MAGNET_RING: Self = Self::new_const("(O)519");
+    pub const GLOWSTONE_RING: Self = Self::new_const("(O)888");
+    pub const IRIDIUM_BAND: Self = Self::new_const("(O)527");
+
     pub fn new(item_id: impl Into<Cow<'static, str>>) -> Self {
         Self {
             item_id: item_id.into(),
@@ -426,6 +431,19 @@ impl ItemId {
             5
         } else {
             todo!("Handle buy price for item {self}")
+        }
+    }
+
+    pub fn bonus_magnetism_pixels(&self) -> isize {
+        if self == &ItemId::SMALL_MAGNET_RING {
+            64
+        } else if self == &ItemId::MAGNET_RING
+            || self == &ItemId::GLOWSTONE_RING
+            || self == &ItemId::IRIDIUM_BAND
+        {
+            128
+        } else {
+            0
         }
     }
 }

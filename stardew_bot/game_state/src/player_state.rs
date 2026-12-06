@@ -25,6 +25,7 @@ pub struct PlayerState {
 
     // Inventory-related info
     pub inventory: Inventory,
+    pub equipment: Equipment,
     pub active_hotbar_index: usize,
     pub current_money: i32,
     // pub buffs: Vec<Buff>,
@@ -80,6 +81,13 @@ pub struct PlayerAnimation {
     pub animation_frame: i32,
     pub timer: f32,
     pub interval: f32,
+}
+
+#[derive(RustNativeObject, Debug, Clone)]
+pub struct Equipment {
+    pub left_ring: Option<Item>,
+    pub right_ring: Option<Item>,
+    pub boots: Option<Item>,
 }
 
 impl PlayerState {
@@ -200,6 +208,17 @@ impl PlayerState {
         )?;
 
         graph.named_native_function(
+            "new_equipment",
+            |left_ring: Option<&Item>,
+             right_ring: Option<&Item>,
+             boots: Option<&Item>| Equipment {
+                left_ring: left_ring.cloned(),
+                right_ring: right_ring.cloned(),
+                boots: boots.cloned(),
+            },
+        )?;
+
+        graph.named_native_function(
             "new_player",
             |position: &Vector<f32>,
              facing: i32,
@@ -209,6 +228,7 @@ impl PlayerState {
              room_name: &str,
              skills: &PlayerSkills,
              inventory: &Inventory,
+             equipment: &Equipment,
              active_hotbar_index: usize,
              current_money: i32,
              using_tool: bool,
@@ -246,6 +266,7 @@ impl PlayerState {
                     room_name: room_name.into(),
                     skills: skills.clone(),
                     inventory: inventory.clone(),
+                    equipment: equipment.clone(),
                     active_hotbar_index,
                     using_tool,
                     can_move,
@@ -382,6 +403,17 @@ impl PlayerState {
 
                 let inventory = read_inventory(player.netItems.value);
 
+                let equipment = {
+                    let left_ring = read_item(player.leftRing.value);
+                    let right_ring = read_item(player.rightRing.value);
+                    let boots = read_item(player.boots.value);
+                    new_equipment(
+                        left_ring,
+                        right_ring,
+                        boots,
+                    )
+                };
+
                 let active_hotbar_index = player
                     .currentToolIndex
                     .value
@@ -474,6 +506,7 @@ impl PlayerState {
                     room_name,
                     skills,
                     inventory,
+                    equipment,
                     active_hotbar_index,
                     current_money,
                     using_tool,
