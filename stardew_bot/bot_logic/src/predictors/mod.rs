@@ -15,3 +15,6 @@ pub use mine_barrel_rng::*;
 
 mod mine_level_rng;
 pub use mine_level_rng::*;
+
+mod mine_stone_rng;
+pub use mine_stone_rng::*;
