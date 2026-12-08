@@ -12,3 +12,6 @@ pub use fishing_bubble_rng::*;
 
 mod mine_barrel_rng;
 pub use mine_barrel_rng::*;
+
+mod mine_level_rng;
+pub use mine_level_rng::*;

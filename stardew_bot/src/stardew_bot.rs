@@ -441,8 +441,9 @@ impl StardewBot {
             let day_in_season = day % 28;
             println!("{season} {day_in_season}");
 
-            let predictor = bot_logic::MineLevelPredictor::new(game_state)
-                .days_ahead(days_ahead);
+            let predictor =
+                bot_logic::predictors::MineLevelPredictor::new(game_state)
+                    .days_ahead(days_ahead);
 
             for level in 1..=120 {
                 let prediction = predictor.predict(level);
