@@ -84,6 +84,11 @@ struct NearbyOreCache {
 
 struct WaitNearBomb;
 
+struct GoUpMineLadder {
+    mineshaft_level: i32,
+    ladder_tile: Vector<isize>,
+}
+
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum MiningRegion {
     Copper,
@@ -956,13 +961,6 @@ impl BotGoal for MineSingleLevel {
             return Ok(BotGoalResult::Completed);
         }
 
-        if game_state.dialogue_menu().is_some() {
-            // The return-to-surface menu is open, so send a
-            // confirmation.
-            actions.do_action(GameAction::ConfirmMenu);
-            return Ok(BotGoalResult::InProgress);
-        }
-
         let equip_gear = EquipGear::new();
         if !equip_gear.is_completed(game_state) {
             return Ok(equip_gear.into());
@@ -1211,6 +1209,12 @@ impl BotGoal for MineSingleLevel {
             time_passed || new_object_appeared || enemy_count_changed
         };
 
+        let opt_ladder_up = current_room
+            .objects
+            .iter()
+            .find(|obj| matches!(obj.kind, ObjectKind::MineLadderUp))
+            .map(|obj| obj.tile);
+
         if let Some(tool) = opt_tool {
             let room_name = game_state.player.room_name.clone();
             let goal = UseItemOnTile::new(
@@ -1219,9 +1223,25 @@ impl BotGoal for MineSingleLevel {
                 target_tile,
             );
             Ok(goal.cancel_if(cancellation).into())
+        } else if opt_ladder_up == Some(target_tile) {
+            if player_tile.chessboard_dist(target_tile) <= 1 {
+                Ok(GoUpMineLadder::new(self.mineshaft_level, target_tile)
+                    .into())
+            } else {
+                Ok(MovementGoal::new(
+                    game_state.player.room_name.clone(),
+                    target_tile.into(),
+                )
+                .with_tolerance(1.5)
+                .cancel_if(move |game_state| {
+                    game_state.player.tile().chessboard_dist(target_tile) <= 1
+                })
+                .cancel_if(cancellation)
+                .into())
+            }
         } else {
             let room_name = game_state.player.room_name.clone();
-            let goal = ActivateTile::new(room_name.clone(), target_tile);
+            let goal = ActivateTile::new(room_name, target_tile);
             Ok(goal.cancel_if(cancellation).into())
         }
     }
@@ -1701,5 +1721,80 @@ impl BotInterrupt for WaitNearBomb {
             });
 
         Ok(Some(stack))
+    }
+}
+
+impl GoUpMineLadder {
+    pub fn new(mineshaft_level: i32, ladder_tile: Vector<isize>) -> Self {
+        Self {
+            mineshaft_level,
+            ladder_tile,
+        }
+    }
+
+    pub fn is_completed(&self, game_state: &GameState) -> Result<bool, Error> {
+        let loc = game_state.current_room()?;
+
+        let at_expected_depth = loc
+            .mineshaft_details
+            .as_ref()
+            .map(|mineshaft| mineshaft.mineshaft_level == self.mineshaft_level)
+            .unwrap_or(false);
+
+        let found_mine_ladder = loc.objects.iter().any(|obj| {
+            obj.tile == self.ladder_tile
+                && matches!(obj.kind, ObjectKind::MineLadderUp)
+        });
+
+        let near_mine_ladder =
+            game_state.player.tile().chessboard_dist(self.ladder_tile) <= 1;
+
+        let can_go_up =
+            at_expected_depth && found_mine_ladder && near_mine_ladder;
+
+        Ok(!can_go_up)
+    }
+}
+
+impl BotGoal for GoUpMineLadder {
+    fn description(&self) -> std::borrow::Cow<'static, str> {
+        "Go up Mine Ladder".into()
+    }
+
+    fn apply(
+        &mut self,
+        game_state: &GameState,
+        actions: &mut ActionCollector,
+    ) -> Result<BotGoalResult, Error> {
+        if self.is_completed(game_state)? {
+            // One way or another, we can no longer go up the mine
+            // ladder.  Maybe we already took the ladder up, maybe a
+            // screen transition triggered so we're no longer in the
+            // place we thought we were, maybe an enemy's knockback
+            // pushed us too far from the ladder.  Whatever the case,
+            // it's something that should be handled in the parent
+            // scope.
+            return Ok(BotGoalResult::Completed);
+        }
+
+        let Some(_dialogue) = game_state.dialogue_menu() else {
+            let cleanup = MenuCloser::new();
+            if !cleanup.is_completed(game_state) {
+                // Close out of any other menus that may be open.
+                return Ok(cleanup.into());
+            }
+
+            // Click on the ladder to go up.
+            return Ok(ActivateTile::new(
+                game_state.player.room_name.clone(),
+                self.ladder_tile,
+            )
+            .into());
+        };
+
+        // The return-to-surface menu is open, so send a
+        // confirmation.
+        actions.do_action(GameAction::ConfirmMenu);
+        return Ok(BotGoalResult::InProgress);
     }
 }
