@@ -455,6 +455,45 @@ impl StardewBot {
         Ok(())
     }
 
+    pub fn show_mine_barrel_prediction(&self) -> Result<(), Error> {
+        use bot_logic::predictors::MineBarrelPredictor;
+        use game_state::ObjectKind;
+
+        let game_state = self
+            .tui_globals
+            .get::<GameState>()
+            .expect("Globals should always contain a GameState");
+
+        let loc = game_state.current_room()?;
+        let Some(mineshaft) = &loc.mineshaft_details else {
+            println!("Currently in {}, not the Underground Mines", loc.name);
+            return Ok(());
+        };
+
+        let predictor = MineBarrelPredictor::new(game_state);
+
+        loc.objects
+            .iter()
+            .filter(|obj| matches!(obj.kind, ObjectKind::MineBarrel))
+            .map(|obj| obj.tile)
+            .for_each(|tile| {
+                let prediction =
+                    predictor.predict(mineshaft.mineshaft_level, tile);
+                println!(
+                    "In level {}, barrel at {tile}",
+                    mineshaft.mineshaft_level,
+                );
+                for item in prediction {
+                    println!(
+                        "\tPrediction: {}",
+                        item.pretty_print(&game_state.statics.object_data),
+                    );
+                }
+            });
+
+        Ok(())
+    }
+
     pub fn show_garbage_can_prediction(
         &self,
         num_days: usize,

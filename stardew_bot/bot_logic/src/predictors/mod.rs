@@ -9,3 +9,6 @@ pub use farm_coal_rock_rng::*;
 
 mod fishing_bubble_rng;
 pub use fishing_bubble_rng::*;
+
+mod mine_barrel_rng;
+pub use mine_barrel_rng::*;
