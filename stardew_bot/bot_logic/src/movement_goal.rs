@@ -37,6 +37,12 @@ pub struct MovementGoal {
     clear_breakables: bool,
 }
 
+#[derive(Clone)]
+pub struct MoveAdjacentTo {
+    room: String,
+    tile: Vector<isize>,
+}
+
 pub struct GoToRoomGoal {
     target_room: String,
     clear_breakables: bool,
@@ -417,6 +423,42 @@ impl MovementGoal {
                 self.target_position.chessboard_dist(player.center_pos());
             goal_dist >= self.tolerance
         })
+    }
+}
+
+impl MoveAdjacentTo {
+    pub fn new(room: impl Into<String>, tile: Vector<isize>) -> Self {
+        Self {
+            room: room.into(),
+            tile,
+        }
+    }
+
+    pub fn is_completed(&self, game_state: &GameState) -> bool {
+        game_state.player.room_name == self.room
+            && game_state.player.tile().chessboard_dist(self.tile) <= 1
+    }
+}
+
+impl BotGoal for MoveAdjacentTo {
+    fn description(&self) -> Cow<'static, str> {
+        format!("Move next to {}", self.tile).into()
+    }
+
+    fn apply(
+        &mut self,
+        game_state: &GameState,
+        _actions: &mut ActionCollector,
+    ) -> Result<BotGoalResult, Error> {
+        if self.is_completed(game_state) {
+            return Ok(BotGoalResult::Completed);
+        }
+
+        let copy = self.clone();
+        Ok(MovementGoal::new(self.room.clone(), self.tile.into())
+            .with_tolerance(1.5)
+            .cancel_if(move |game_state| copy.is_completed(game_state))
+            .into())
     }
 }
 

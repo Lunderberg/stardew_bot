@@ -4,15 +4,16 @@ use geometry::{Direction, Vector};
 use itertools::{Either, Itertools as _};
 
 use crate::{
-    ActivateTile, CraftItemGoal, EquipGear, Error, GameAction,
-    GameStateExt as _, InventoryGoal, ItemIterExt as _, KeyEventInterrupt,
-    MaintainStaminaGoal, MovementGoal, UseItemOnTile,
+    ActivateTile, CollectNearbyItems, CraftItemGoal, EquipGear, Error,
+    GameAction, GameStateExt as _, InventoryGoal, ItemIterExt as _,
+    KeyEventInterrupt, MaintainStaminaGoal, MoveAdjacentTo, MovementGoal,
+    OpportunisticForaging, UseItemOnTile,
     bot_logic::LogicStackItem,
     predictors::{MineLevelPredictor, MineStonePredictor},
 };
 use game_state::{
-    GameState, ItemCategory, ItemId, MineralKind, ObjectKind, StoneKind,
-    TileMap, TimeDelta, Timestamp,
+    GameState, ItemCategory, ItemId, Location, MineralKind, ObjectKind,
+    StoneKind, TileMap, TimeDelta, Timestamp,
 };
 
 use super::{
@@ -87,6 +88,12 @@ struct WaitNearBomb;
 struct GoUpMineLadder {
     mineshaft_level: i32,
     ladder_tile: Vector<isize>,
+}
+
+struct UseMineElevator {
+    current_mineshaft_level: i32,
+    elevator_tile: Vector<isize>,
+    goal_mineshaft_level: i32,
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -328,63 +335,6 @@ impl MineDelvingGoal {
 
         Ok(!currently_in_mines
             && (current_day < 5 || reached_bottom || after_stop_time))
-    }
-
-    fn elevator_to_floor(
-        game_state: &GameState,
-        actions: &mut ActionCollector,
-        depth: usize,
-    ) -> Result<BotGoalResult, Error> {
-        let room_name = &game_state.player.room_name;
-        let is_in_mines = room_name.starts_with("UndergroundMine");
-
-        if is_in_mines && room_name == &format!("UndergroundMine{depth}") {
-            return Ok(BotGoalResult::Completed);
-        }
-
-        if let Some(menu) = game_state.mine_elevator_menu() {
-            let i_button = depth / 5;
-            let pixel =
-                menu.buttons.get(i_button).cloned().unwrap_or_else(|| {
-                    panic!(
-                        "TODO: Requested depth {depth}, \
-                         which requires button {i_button}, \
-                         but elevator only has {} buttons",
-                        menu.buttons.len(),
-                    )
-                });
-            actions.do_action(GameAction::MouseOverPixel(pixel));
-            actions.do_action(GameAction::LeftClick);
-            return Ok(BotGoalResult::InProgress);
-        }
-
-        let activate_elevator = if is_in_mines {
-            let tile = game_state
-                .current_room()?
-                .objects
-                .iter()
-                .find(|obj| matches!(obj.kind, ObjectKind::MineElevator))
-                .ok_or(Error::MineElevatorNotFound)?
-                .tile;
-            ActivateTile::new(game_state.player.room_name.clone(), tile)
-        } else {
-            let tile = game_state
-                .get_room("Mine")?
-                .action_tiles
-                .iter()
-                .find(|(_, action)| action == "MineElevator")
-                .map(|(tile, _)| tile)
-                .cloned()
-                .ok_or(Error::MineElevatorNotFound)?;
-            ActivateTile::new("Mine", tile)
-        };
-
-        let room_name = game_state.player.room_name.clone();
-        Ok(activate_elevator
-            .cancel_if(move |game_state| {
-                game_state.player.room_name != room_name
-            })
-            .into())
     }
 
     fn start_smelting(
@@ -757,7 +707,7 @@ impl BotGoal for GoToDepth {
     fn apply(
         &mut self,
         game_state: &GameState,
-        actions: &mut ActionCollector,
+        _actions: &mut ActionCollector,
     ) -> Result<BotGoalResult, Error> {
         let current_room = game_state.current_room()?;
 
@@ -772,58 +722,38 @@ impl BotGoal for GoToDepth {
             return Ok(BotGoalResult::Completed);
         }
 
-        if let Some(menu) = game_state.mine_elevator_menu() {
-            let i_button = (self.depth / 5) as usize;
-            let pixel =
-                menu.buttons.get(i_button).cloned().unwrap_or_else(|| {
-                    panic!(
-                        "TODO: Requested depth {}, \
-                         which requires button {i_button}, \
-                         but elevator only has {} buttons",
-                        self.depth,
-                        menu.buttons.len(),
-                    )
-                });
-            actions.do_action(GameAction::MouseOverPixel(pixel));
-            actions.do_action(GameAction::LeftClick);
-            return Ok(BotGoalResult::InProgress);
-        }
-
-        let activate_tile = if self.depth == 1 {
-            let tile = current_room
+        if self.depth == 1 {
+            let tile = game_state
+                .get_room("Mine")?
                 .action_tiles
                 .iter()
                 .find(|(_, action)| action == "Mine")
                 .map(|(tile, _)| tile)
                 .cloned()
                 .ok_or(Error::MineLadderNotFound)?;
-            ActivateTile::new("Mine", tile)
-        } else if is_in_mines {
-            let tile = current_room
-                .objects
-                .iter()
-                .find(|obj| matches!(obj.kind, ObjectKind::MineElevator))
-                .ok_or(Error::MineElevatorNotFound)?
-                .tile;
-            ActivateTile::new(game_state.player.room_name.clone(), tile)
-        } else {
-            let tile = game_state
-                .get_room("Mine")?
-                .action_tiles
-                .iter()
-                .find(|(_, action)| action == "MineElevator")
-                .map(|(tile, _)| tile)
-                .cloned()
-                .ok_or(Error::MineElevatorNotFound)?;
-            ActivateTile::new("Mine", tile)
-        };
+            return Ok(ActivateTile::new("Mine", tile)
+                .cancel_if(|game_state| {
+                    game_state
+                        .current_room()
+                        .map(|loc| loc.mineshaft_details.is_some())
+                        .unwrap_or(true)
+                })
+                .into());
+        }
 
-        let room_name = game_state.player.room_name.clone();
-        Ok(activate_tile
-            .cancel_if(move |game_state| {
-                game_state.player.room_name != room_name
-            })
-            .into())
+        let loc = if is_in_mines {
+            current_room
+        } else {
+            game_state.get_room("Mine")?
+        };
+        let elevator_tile = UseMineElevator::elevator_tile(loc)?;
+
+        let movement = MoveAdjacentTo::new(loc.name.clone(), elevator_tile);
+        if !movement.is_completed(game_state) {
+            return Ok(movement.into());
+        }
+
+        Ok(UseMineElevator::new(game_state, self.depth)?.into())
     }
 }
 
@@ -936,7 +866,10 @@ impl BotGoal for MineDelvingGoal {
         .with_interrupt(MineNearbyOre::new().with_search_distance(mining_dist))
         .with_interrupt(WaitNearBomb::new())
         .with_interrupt(MaintainStaminaGoal::new())
-        .with_interrupt(AttackNearbyEnemy::new());
+        .with_interrupt(AttackNearbyEnemy::new())
+        .with_interrupt(OpportunisticForaging::new(5.0))
+        .with_interrupt(CollectNearbyItems::new())
+        .prevent_interrupts();
         Ok(goal.into())
     }
 }
@@ -949,7 +882,7 @@ impl BotGoal for MineSingleLevel {
     fn apply(
         &mut self,
         game_state: &GameState,
-        actions: &mut ActionCollector,
+        _actions: &mut ActionCollector,
     ) -> Result<BotGoalResult, Error> {
         let current_room = game_state.current_room()?;
         if current_room
@@ -1034,10 +967,6 @@ impl BotGoal for MineSingleLevel {
             let smelting_plan = SmeltingPlan::new(game_state)?;
             smelting_plan.copper_bars > 0 || smelting_plan.iron_bars > 0
         };
-
-        if should_go_up && game_state.mine_elevator_menu().is_some() {
-            return MineDelvingGoal::elevator_to_floor(game_state, actions, 0);
-        }
 
         let pathfinding = current_room
             .pathfinding(&game_state.statics)
@@ -1215,7 +1144,20 @@ impl BotGoal for MineSingleLevel {
             .find(|obj| matches!(obj.kind, ObjectKind::MineLadderUp))
             .map(|obj| obj.tile);
 
-        if let Some(tool) = opt_tool {
+        let opt_elevator = current_room
+            .objects
+            .iter()
+            .find(|obj| matches!(obj.kind, ObjectKind::MineElevator))
+            .map(|obj| obj.tile);
+
+        if player_tile.chessboard_dist(target_tile) > 1 {
+            Ok(MoveAdjacentTo::new(
+                game_state.player.room_name.clone(),
+                target_tile.into(),
+            )
+            .cancel_if(cancellation)
+            .into())
+        } else if let Some(tool) = opt_tool {
             let room_name = game_state.player.room_name.clone();
             let goal = UseItemOnTile::new(
                 tool.clone(),
@@ -1224,21 +1166,9 @@ impl BotGoal for MineSingleLevel {
             );
             Ok(goal.cancel_if(cancellation).into())
         } else if opt_ladder_up == Some(target_tile) {
-            if player_tile.chessboard_dist(target_tile) <= 1 {
-                Ok(GoUpMineLadder::new(self.mineshaft_level, target_tile)
-                    .into())
-            } else {
-                Ok(MovementGoal::new(
-                    game_state.player.room_name.clone(),
-                    target_tile.into(),
-                )
-                .with_tolerance(1.5)
-                .cancel_if(move |game_state| {
-                    game_state.player.tile().chessboard_dist(target_tile) <= 1
-                })
-                .cancel_if(cancellation)
-                .into())
-            }
+            Ok(GoUpMineLadder::new(self.mineshaft_level, target_tile).into())
+        } else if opt_elevator == Some(target_tile) {
+            Ok(UseMineElevator::new(game_state, 0)?.into())
         } else {
             let room_name = game_state.player.room_name.clone();
             let goal = ActivateTile::new(room_name, target_tile);
@@ -1796,5 +1726,117 @@ impl BotGoal for GoUpMineLadder {
         // confirmation.
         actions.do_action(GameAction::ConfirmMenu);
         return Ok(BotGoalResult::InProgress);
+    }
+}
+
+impl UseMineElevator {
+    pub fn new(
+        game_state: &GameState,
+        goal_mineshaft_level: i32,
+    ) -> Result<Self, Error> {
+        let loc = game_state.current_room()?;
+        let current_mineshaft_level = loc
+            .mineshaft_details
+            .as_ref()
+            .map(|details| details.mineshaft_level)
+            .unwrap_or(0);
+        let elevator_tile = Self::elevator_tile(loc)?;
+        Ok(Self {
+            current_mineshaft_level,
+            elevator_tile,
+            goal_mineshaft_level,
+        })
+    }
+
+    pub fn is_completed(&self, game_state: &GameState) -> Result<bool, Error> {
+        let loc = game_state.current_room()?;
+
+        let at_initial_depth = if self.current_mineshaft_level == 0 {
+            loc.name == "Mine"
+        } else {
+            loc.mineshaft_details
+                .as_ref()
+                .map(|mineshaft| {
+                    mineshaft.mineshaft_level == self.current_mineshaft_level
+                })
+                .unwrap_or(false)
+        };
+
+        let found_mine_elevator = Self::elevator_tile(loc)
+            .map(|tile| tile == self.elevator_tile)
+            .unwrap_or(false);
+
+        let near_mine_elevator =
+            game_state.player.tile().chessboard_dist(self.elevator_tile) <= 1;
+
+        let can_use_elevator =
+            at_initial_depth && found_mine_elevator && near_mine_elevator;
+
+        Ok(!can_use_elevator)
+    }
+
+    fn elevator_tile(loc: &Location) -> Result<Vector<isize>, Error> {
+        let opt_tile = if loc.name == "Mine" {
+            loc.action_tiles
+                .iter()
+                .find(|(_, action)| action == "MineElevator")
+                .map(|(tile, _)| *tile)
+        } else if loc.mineshaft_details.is_some() {
+            loc.objects
+                .iter()
+                .find(|obj| matches!(obj.kind, ObjectKind::MineElevator))
+                .map(|obj| obj.tile)
+        } else {
+            None
+        };
+        opt_tile.ok_or(Error::MineElevatorNotFound)
+    }
+}
+
+impl BotGoal for UseMineElevator {
+    fn description(&self) -> std::borrow::Cow<'static, str> {
+        format!("Elevator to floor {}", self.goal_mineshaft_level).into()
+    }
+
+    fn apply(
+        &mut self,
+        game_state: &GameState,
+        actions: &mut ActionCollector,
+    ) -> Result<BotGoalResult, Error> {
+        if self.is_completed(game_state)? {
+            // Maybe reached the target level, or maybe just knocked
+            // away from the elevator by some untimely knockback.
+            // Either way, the parent goal should reassess the
+            // situation and decide what to do next.
+            return Ok(BotGoalResult::Completed);
+        }
+
+        if let Some(menu) = game_state.mine_elevator_menu() {
+            let i_button = self.goal_mineshaft_level as usize / 5;
+            let pixel =
+                menu.buttons.get(i_button).cloned().unwrap_or_else(|| {
+                    panic!(
+                        "TODO: Requested depth {}, \
+                         which requires button {i_button}, \
+                         but elevator only has {} buttons",
+                        self.goal_mineshaft_level,
+                        menu.buttons.len(),
+                    )
+                });
+            actions.do_action(GameAction::MouseOverPixel(pixel));
+            actions.do_action(GameAction::LeftClick);
+            return Ok(BotGoalResult::InProgress);
+        }
+
+        let room_name = if self.current_mineshaft_level == 0 {
+            "Mine".into()
+        } else {
+            format!("UndergroundMine{}", self.current_mineshaft_level)
+        };
+        Ok(ActivateTile::new(room_name.clone(), self.elevator_tile)
+            .cancel_if(move |game_state| {
+                game_state.player.room_name != room_name
+            })
+            .into())
     }
 }

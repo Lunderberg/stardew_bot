@@ -1026,6 +1026,11 @@ impl LogicStack {
         self.0.push_front(LogicStackItem::interrupt(interrupt));
         self
     }
+
+    pub fn prevent_interrupts(mut self) -> Self {
+        self.0.push_front(LogicStackItem::PreventInterrupt);
+        self
+    }
 }
 
 impl LogicStackItem {
