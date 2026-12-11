@@ -187,10 +187,22 @@ impl StepCountForLuck {
         Ok(opt_target_steps)
     }
 
-    fn reached_lucky_step_count(
+    fn update_planned_steps(
         &mut self,
         game_state: &GameState,
-    ) -> Result<bool, Error> {
+    ) -> Result<(), Error> {
+        let steps_taken: u32 =
+            game_state.globals.get_stat("stepsTaken").unwrap_or(0);
+
+        if let Some(target_steps) = self.target_steps
+            && steps_taken > target_steps
+        {
+            // We overshot the target number of steps (e.g. because
+            // another goal with PreventInterrupt caused steps to be
+            // taken).  We should replan the number of steps to take.
+            self.target_steps.take();
+        }
+
         if self.preferred_gifter.is_none() {
             self.preferred_gifter = Some(self.select_gifter(game_state)?);
         }
@@ -210,6 +222,14 @@ impl StepCountForLuck {
             self.target_steps = self.plan_steps(game_state, None)?;
         }
 
+        Ok(())
+    }
+
+    fn reached_lucky_step_count(
+        &mut self,
+        game_state: &GameState,
+    ) -> Result<bool, Error> {
+        self.update_planned_steps(game_state)?;
         let target_steps =
             self.target_steps.expect("Just populated self.target_steps");
 
@@ -218,9 +238,8 @@ impl StepCountForLuck {
 
         assert!(
             steps_taken <= target_steps,
-            "TODO: Re-plan target steps after overshooting.  \
-             Better yet, avoid taking too many steps \
-             in the first place."
+            "Steps take {steps_taken} is more than target steps {target_steps}.  \
+             Re-planning should have occurred to choose a new target."
         );
 
         Ok(steps_taken == target_steps)
