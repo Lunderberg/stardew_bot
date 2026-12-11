@@ -34,7 +34,22 @@ impl FarmPlan {
         let farm = game_state.get_room("Farm")?;
         let farm_door = game_state.get_farm_door()?;
 
-        let regions = Self::size_limited_regions(game_state, 200)?;
+        let tree_farm = {
+            let tree_top_right = farm_door + Vector::new(2, 17);
+
+            let num_tree_rows = 10;
+            let num_tree_columns = 10;
+
+            let shape =
+                Vector::new(num_tree_columns * 2 - 1, num_tree_rows * 2 - 1);
+
+            Rectangle::new(
+                tree_top_right - Vector::new(shape.right - 1, 0),
+                shape,
+            )
+        };
+
+        let regions = Self::size_limited_regions(game_state, 300, tree_farm)?;
         let pathfinding =
             farm.pathfinding(&game_state.statics).ignoring_obstacles();
 
@@ -90,33 +105,6 @@ impl FarmPlan {
             arable_regions.push(arable_region);
         }
 
-        let initial_plot = {
-            let top_right = farm_door + Vector::new(3, 5);
-            // 60 seeds for the first day, plus an extra row for any
-            // carrot seeds.
-            let num_columns = 11;
-            let num_rows = 6;
-            Rectangle::new(
-                top_right - Vector::new(num_columns - 1, 0),
-                Vector::new(num_columns, num_rows),
-            )
-        };
-
-        let tree_farm = {
-            let tree_top_right = initial_plot.top_right() + Vector::new(-1, 12);
-
-            let num_tree_rows = 10;
-            let num_tree_columns = 10;
-
-            let shape =
-                Vector::new(num_tree_columns * 2 - 1, num_tree_rows * 2 - 1);
-
-            Rectangle::new(
-                tree_top_right - Vector::new(shape.right - 1, 0),
-                shape,
-            )
-        };
-
         Ok(Self {
             tree_farm,
             arable_regions,
@@ -125,6 +113,7 @@ impl FarmPlan {
 
     fn segmented_regions(
         game_state: &GameState,
+        exclusion: Rectangle<isize>,
     ) -> Result<TileMap<Option<usize>>, Error> {
         let farm = game_state.get_room("Farm")?;
         let farm_door = game_state.get_farm_door()?;
@@ -165,7 +154,8 @@ impl FarmPlan {
                             (-1..=1)
                                 .map(move |dj| farm_door + Vector::new(di, dj))
                         }),
-                    ),
+                    )
+                    .chain(exclusion.iter_points()),
             );
 
             blocked
@@ -233,8 +223,9 @@ impl FarmPlan {
     fn size_limited_regions(
         game_state: &GameState,
         max_size: usize,
+        exclusion: Rectangle<isize>,
     ) -> Result<TileMap<Option<usize>>, Error> {
-        let mut regions = Self::segmented_regions(game_state)?;
+        let mut regions = Self::segmented_regions(game_state, exclusion)?;
 
         let farm = game_state.get_room("Farm")?;
 
