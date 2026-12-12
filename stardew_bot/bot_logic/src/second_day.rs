@@ -7,8 +7,8 @@ use geometry::Vector;
 use crate::{
     ActivateTile, BuyFromMerchantGoal, CheckAllMail, DiscardItemGoal, Error,
     FishInBubbles, FishOnceGoal, GameStateExt as _, GoToRoomGoal,
-    InventoryGoal, LoadUpFishingRod, LocationExt as _, MaintainStaminaGoal,
-    MovementGoal, OrganizeInventoryGoal, SellToMerchantGoal, ShipItemGoal,
+    InventoryGoal, LoadUpFishingRod, MaintainStaminaGoal, MovementGoal,
+    OrganizeInventoryGoal, SellToMerchantGoal, ShipItemGoal,
     UpgradeFishingRodGoal, UpgradeToolGoal, UseItemOnTile, WaterCropsGoal,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
@@ -275,13 +275,12 @@ impl BotGoal for SecondDay {
                     .into());
                 }
             } else {
-                let clear_tiles = loc
-                    .pathfinding(&game_state.statics)
-                    .reachable(bubbles.bubble_tile);
-                let opt_available_tile = bubbles
-                    .player_tile
-                    .iter_adjacent()
-                    .find(|tile| clear_tiles.is_set(*tile));
+                let opt_available_tile =
+                    bubbles.player_tile.iter_adjacent().find(|tile| {
+                        loc.water_tiles.is_unset(*tile)
+                            && loc.blocked.is_unset(*tile)
+                            && loc.no_furniture.is_unset(*tile)
+                    });
                 if let Some(available_tile) = opt_available_tile {
                     return Ok(UseItemOnTile::new(
                         ItemId::FURNACE,

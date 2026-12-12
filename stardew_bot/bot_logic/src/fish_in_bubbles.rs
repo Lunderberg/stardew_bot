@@ -148,11 +148,20 @@ impl FishInBubbles {
                     .map(|offset| bubbles.tile + offset)
                     .filter(|to_stand| reachable.is_set(*to_stand))
                     .min_by_key(|to_stand| {
+                        let num_unblocked = to_stand
+                            .iter_adjacent()
+                            .filter(|&adj| {
+                                loc.water_tiles.is_unset(adj)
+                                    && loc.blocked.is_unset(adj)
+                                    && loc.no_furniture.is_unset(adj)
+                            })
+                            .count();
+
                         let offset =
                             (*to_stand - bubbles.tile).map(|x| x.abs());
                         let chebyshev = offset.right.max(offset.down);
                         let manhattan = offset.right + offset.down;
-                        (chebyshev, manhattan)
+                        (num_unblocked == 0, chebyshev, manhattan)
                     });
                 let Some(stand_on) = opt_stand_on else {
                     return None;
