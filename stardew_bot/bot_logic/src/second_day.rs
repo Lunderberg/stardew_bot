@@ -151,10 +151,18 @@ impl BotGoal for SecondDay {
                 return Ok(sell_fish.into());
             }
 
-            let bait_to_buy = (player.current_money - 2000).max(0) / 5;
+            let bait_to_buy =
+                ((player.current_money - 2000).max(0) / 5) as usize;
+            let current_bait = current_pole
+                .as_fishing_rod()
+                .and_then(|rod| rod.bait.as_ref())
+                .map(|bait| bait.count)
+                .unwrap_or(0);
+            let bait_to_buy =
+                bait_to_buy.min(250usize.saturating_sub(current_bait));
             let buy_bait = BuyFromMerchantGoal::new(
                 "Buy Fish",
-                ItemId::BAIT.with_count(bait_to_buy as usize),
+                ItemId::BAIT.with_count(bait_to_buy),
             );
             if !buy_bait.is_completed(game_state)? {
                 return Ok(buy_bait.into());
@@ -192,6 +200,8 @@ impl BotGoal for SecondDay {
                 - in_game_time.min(bubbles.bubble_duration.start)
         });
 
+        let has_pickaxe = player.inventory.contains(ItemId::PICKAXE);
+
         let should_manage_inventory =
             if current_pole.id != ItemId::FIBERGLASS_ROD {
                 false
@@ -211,6 +221,24 @@ impl BotGoal for SecondDay {
                 false
             };
         if should_manage_inventory {
+            if (Timestamp::new(1200)..Timestamp::new(2400))
+                .contains(&in_game_time)
+            {
+                let reserved = if has_pickaxe { 2000 } else { 0 };
+                let salads_to_buy =
+                    (player.current_money - reserved).max(0) / 220;
+                if salads_to_buy > 0 {
+                    let goal = BuyFromMerchantGoal::new(
+                        "Saloon",
+                        ItemId::SALAD.with_count(
+                            player.inventory.count_item(ItemId::SALAD)
+                                + salads_to_buy as usize,
+                        ),
+                    );
+                    return Ok(goal.into());
+                }
+            }
+
             let ship_items = ShipItemGoal::new(
                 player
                     .inventory
@@ -253,8 +281,8 @@ impl BotGoal for SecondDay {
             return Ok(movement.into());
         }
 
-        let should_smelt = player.inventory.contains(ItemId::PICKAXE)
-            && player.inventory.count_item(ItemId::COPPER_BAR) < 5;
+        let should_smelt =
+            has_pickaxe && player.inventory.count_item(ItemId::COPPER_BAR) < 5;
         let opt_furnace = loc
             .objects
             .iter()
