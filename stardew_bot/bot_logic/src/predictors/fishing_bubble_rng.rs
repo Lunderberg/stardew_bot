@@ -68,9 +68,10 @@ impl FishingBubblePredictor {
 
             let passes_dist_check = dist > 2 && dist < 5;
 
-            passes_dist_check
-                && loc.has_building_layer.is_unset(tile)
-                && loc.no_fishing.is_unset(tile)
+            // TODO: Also exclude tiles that have tile indices
+            // matching "628 | 629 | 734 | 859" with "outdoor" tag in
+            // their buildings layer.
+            passes_dist_check && loc.no_fishing.is_unset(tile)
         });
 
         Ok(Self {
