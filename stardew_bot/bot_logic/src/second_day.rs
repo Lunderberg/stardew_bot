@@ -5,12 +5,13 @@ use game_state::{
 use geometry::Vector;
 
 use crate::{
-    ActivateTile, BuyFromMerchantGoal, CheckAllMail, DiscardItemGoal, Error,
-    FishInBubbles, FishOnceGoal, GameStateExt as _, GoToRoomGoal,
-    InventoryGoal, LoadUpFishingRod, MaintainStaminaGoal, MovementGoal,
-    OrganizeInventoryGoal, SellToMerchantGoal, ShipItemGoal,
-    UpgradeFishingRodGoal, UpgradeToolGoal, UseItemOnTile, WaterCropsGoal,
-    bot_logic::{ActionCollector, BotGoal, BotGoalResult},
+    ActivateTile, BuyFromMerchantGoal, CheckAllMail, ClearFarmGoal,
+    DiscardItemGoal, Error, FishInBubbles, FishOnceGoal, GameStateExt as _,
+    GoToRoomGoal, InventoryGoal, LoadUpFishingRod, MaintainStaminaGoal,
+    MovementGoal, OrganizeInventoryGoal, SellToMerchantGoal, ShipItemGoal,
+    StepCountForLuck, UpgradeFishingRodGoal, UpgradeToolGoal, UseItemOnTile,
+    WaterCropsGoal,
+    bot_logic::{ActionCollector, BotGoal, BotGoalResult, LogicStack},
 };
 
 pub struct SecondDay;
@@ -217,6 +218,8 @@ impl BotGoal for SecondDay {
                 && wait_time > TimeDelta::from_minutes(20)
             {
                 player.inventory.num_empty_slots() < 5
+            } else if opt_wait_time.is_none() {
+                true
             } else {
                 false
             };
@@ -266,7 +269,11 @@ impl BotGoal for SecondDay {
         }
 
         let Some(bubbles) = opt_bubbles else {
-            return Ok(BotGoalResult::InProgress);
+            // Nearing the end of the day and no bubbles left to use.
+            let goals = LogicStack::new()
+                .then(StepCountForLuck::new())
+                .then(ClearFarmGoal::new());
+            return Ok(goals.into());
         };
 
         let loc = game_state.get_room(&bubbles.bubble_room)?;
