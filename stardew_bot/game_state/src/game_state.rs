@@ -5,6 +5,7 @@ use dsl::{
     RustNativeObject, SymbolicGraph, SymbolicGraphCompile as _, VirtualMachine,
 };
 use env_var_flag::env_var_flag;
+use geometry::{Rectangle, Vector};
 
 use crate::{Error, JunimoMenu, Menu};
 
@@ -255,6 +256,28 @@ impl GameState {
         Ok(GameStateReader { vm })
     }
 
+    pub(crate) fn fixup_blocked_areas(&mut self) -> Result<(), Error> {
+        let current_day = self.globals.get_stat("daysPlayed").unwrap_or(1);
+        if current_day < 5
+            && let Some(mountains) =
+                self.locations.iter_mut().find(|loc| loc.name == "Mountain")
+        {
+            // This blockage is hard-coded as part of the Mountain
+            // region in Stardew.  We could read the
+            // `Mountain.landSlideRect` field to get the size there,
+            // but not too much point in doing so.
+            let landslide_rect = Rectangle::<isize> {
+                top_left: Vector::new(50, 4),
+                shape: Vector::new(3, 5),
+            };
+            landslide_rect.iter_points().for_each(|tile| {
+                mountains.blocked[tile] = true;
+            });
+        }
+
+        Ok(())
+    }
+
     pub fn requires_new_location_read(&self, delta: &GameStateDelta) -> bool {
         match &delta.location_delta {
             Some(delta) => {
@@ -376,6 +399,7 @@ impl GameStateReader {
             .take_obj(0)?
             .ok_or(Error::ExpectedNonEmptyValue)?;
 
+        state.fixup_blocked_areas()?;
         Location::add_building_warps(&mut state.locations);
         Location::add_minecart_warps(&mut state.locations);
         Location::fix_farm_warps(&mut state.locations);
