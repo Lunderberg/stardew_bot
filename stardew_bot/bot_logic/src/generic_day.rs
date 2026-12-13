@@ -115,13 +115,12 @@ impl BotGoal for GenericDay {
             // whether delaying the harvest will prevent a harvest at
             // the end of the season.
             let harvest = HarvestCropsGoal::new();
-            let stop_fishing_time = if current_day == 3 {
-                2700
-            } else if harvest.num_harvestable(game_state)? > 150 {
-                2200
-            } else {
-                2400
-            };
+            let stop_fishing_time =
+                if harvest.num_harvestable(game_state)? > 150 {
+                    2200
+                } else {
+                    2400
+                };
 
             stack
                 .then(
