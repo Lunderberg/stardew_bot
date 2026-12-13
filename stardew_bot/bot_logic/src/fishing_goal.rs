@@ -31,6 +31,7 @@ pub struct FishOnceGoal {
 
 struct FishingMinigameGoal {
     target_bobber_pos: Option<Vector<f32>>,
+    started_casting: bool,
     started_fishing: bool,
     swapped_to_treasure: bool,
     exit_tick: Option<i32>,
@@ -576,6 +577,7 @@ impl FishingMinigameGoal {
     pub fn new() -> Self {
         Self {
             target_bobber_pos: None,
+            started_casting: false,
             started_fishing: false,
             swapped_to_treasure: false,
             exit_tick: None,
@@ -726,14 +728,14 @@ impl BotGoal for FishingMinigameGoal {
             self.wait_for_treasure_chest = true;
         }
 
-        if fishing.is_casting
-            || fishing.pulling_out_of_water
-            || fishing.showing_treasure
-        {
+        if fishing.is_casting {
+            self.started_casting = true;
+        } else if fishing.pulling_out_of_water || fishing.showing_treasure {
             // Do nothing
         } else if fishing.bobber_in_air {
             // Steer the bobber towards the target point, if a target
             // point has been defined.
+            self.started_casting = true;
             if let Some(dir) = self.bobber_steer_direction(game_state) {
                 actions
                     .do_action(GameAction::Move(dir.into()))
@@ -755,6 +757,7 @@ impl BotGoal for FishingMinigameGoal {
                     .annotate("Click through the new fish menu");
             }
         } else if fishing.is_timing_cast {
+            self.started_casting = true;
             let goal_casting_power = self.goal_casting_power(game_state);
             if goal_casting_power.contains(&fishing.casting_power) {
                 actions
@@ -831,6 +834,8 @@ impl BotGoal for FishingMinigameGoal {
             && game_state.inputs.mouse_tile_location != required_mouse_tile
         {
             actions.do_action(GameAction::MouseOverTile(required_mouse_tile));
+        } else if self.started_casting {
+            return Ok(BotGoalResult::Completed);
         } else {
             // Time to start fishing.
             actions

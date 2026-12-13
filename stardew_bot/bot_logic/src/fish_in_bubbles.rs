@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use game_state::{GameState, TimeDelta, Timestamp};
-use geometry::{CardinalDirection, Vector};
+use geometry::{CardinalDirection, Direction, Vector};
 
 use env_var_flag::env_var_flag;
 use itertools::{Either, Itertools as _};
@@ -167,18 +167,41 @@ impl FishInBubbles {
                     return None;
                 };
 
-                let mut target_bobber = bubbles.tile.map(|i| i as f32);
-
-                // If the water is deeper just past the bubbles, aim for that
-                // tile, but still within the area that uses the bubbles.
-                let cast_dir =
-                    (bubbles.tile - stand_on).closest_cardinal_direction();
-                if predictor.dist_from_land(bubbles.tile)
-                    < predictor.dist_from_land(bubbles.tile + cast_dir.offset())
-                {
-                    let offset = cast_dir.offset().map(|i| i as f32) * 0.75;
-                    target_bobber = target_bobber + offset;
-                }
+                // The bubbles have a 2x2 tile area of effect,
+                // centered on the tile itself.  In principle, this
+                // should have a 0.5 tile overlap into each adjacent
+                // tile, letting us select the best tile within a 3x3
+                // region.
+                //
+                // However, the bobber position isn't used
+                // consistently in all checks.  When drawing the
+                // sprite and when checking for bubbles, it is treated
+                // as the top-left pixel of the bobber, computing the
+                // tile as `(pixel + 32)/64`.  However, when checking
+                // whether the bobber landed in water and how deep
+                // that water is, it is treated as the center pixel of
+                // the bobber, computing the tile as `pixel/64`.
+                //
+                // Therefore, when selecting the best part of the
+                // bubble tile to aim for, we only choose between 4
+                // tiles: the bubble tile itself, and S/E/SE of the
+                // bubble tile.
+                let target_bobber = [
+                    Vector::new(0, 0),
+                    Direction::South.offset(),
+                    Direction::SouthEast.offset(),
+                    Direction::East.offset(),
+                ]
+                .into_iter()
+                .max_by_key(|&offset| {
+                    predictor.dist_from_land(bubbles.tile + offset)
+                })
+                .map(|offset| {
+                    let pos: Vector<f32> = bubbles.tile.into();
+                    let offset: Vector<f32> = offset.into();
+                    pos - Vector::new(0.5, 0.5) + offset
+                })
+                .expect("Iterator is non-empty");
 
                 Some(FishInBubbles {
                     bubble_room: bubble_room.clone(),

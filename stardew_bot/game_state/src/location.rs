@@ -3256,7 +3256,17 @@ impl MapTileSheets {
                 tile.properties.iter().any(|(key, _)| key == "NoFishing")
                     || match tile.layer_num {
                         0 => self.no_fishing.contains(&tile.lookup_key),
-                        _ => false,
+                        1 => {
+                            // This tile has a "Buildings" layer, and
+                            // it is set such that the player can walk
+                            // through this.  This is typically a
+                            // 1-tile wide bridge, which counts both
+                            // as water and and walkable, but cannot
+                            // be fished in.
+                            self.passable.contains(&tile.lookup_key)
+                                || self.shadow.contains(&tile.lookup_key)
+                        }
+                        _ => unreachable!("Only 0 and 1 as allowed values"),
                     }
             })
             .map(|tile| tile.location)

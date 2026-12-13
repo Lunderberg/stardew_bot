@@ -35,6 +35,8 @@ impl FishingBubblePredictor {
                 loc.water_tiles.width(),
                 loc.water_tiles.height(),
             );
+            // For each tile of land, update nearby tiles with the
+            // distance to the tile of land.
             loc.water_tiles
                 .iter_false()
                 .cartesian_product(-6..=6)
@@ -49,10 +51,18 @@ impl FishingBubblePredictor {
                     }
                 });
 
+            // Mark NoFishing tiles (usually bridges) as being land,
+            // since they are ineligible for fishing.  However, the
+            // tile adjacent to a bridge can still be deep water, so
+            // nearby tiles remain unchanged.
+            loc.no_fishing.iter_true().for_each(|tile| {
+                dist_from_land[tile] = 0;
+            });
+
             dist_from_land
         };
 
-        let may_contain_bubbles = dist_from_land.imap(|tile, &dist| {
+        let may_contain_bubbles = dist_from_land.map(|&dist| {
             // Overpredicts, dist==2 doesn't actually occur.  My
             // Chebyshev distance check is one larger than the game's
             // `distanceToLand` check.
@@ -71,7 +81,7 @@ impl FishingBubblePredictor {
             // TODO: Also exclude tiles that have tile indices
             // matching "628 | 629 | 734 | 859" with "outdoor" tag in
             // their buildings layer.
-            passes_dist_check && loc.no_fishing.is_unset(tile)
+            passes_dist_check
         });
 
         Ok(Self {
