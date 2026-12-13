@@ -803,6 +803,7 @@ impl BotGoal for MineDelvingGoal {
                 ItemId::IRON_ORE.with_count(1000),
                 ItemId::IRON_BAR.with_count(1000),
                 ItemId::GOLD_ORE.with_count(1000),
+                ItemId::FURNACE.with_count(1000),
             ]
             .into_iter()
             .map(|item| {
