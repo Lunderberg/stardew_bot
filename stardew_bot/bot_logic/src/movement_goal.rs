@@ -292,8 +292,16 @@ impl MovementGoal {
             .get_room_index(&self.target_room)
             .ok_or_else(|| Error::UnknownRoom(self.target_room.clone()))?;
 
+        let reachable = game_state
+            .get_room(&self.target_room)?
+            .pathfinding(&game_state.statics)
+            .reachable(self.target_position.as_tile());
+
         let iter = graph.dijkstra_search(initial).take_while_inclusive(
-            move |(node, _)| node.current_room_index != target_room_index,
+            move |(node, _)| {
+                node.current_room_index != target_room_index
+                    || !reachable.is_set(node.current_pos)
+            },
         );
 
         Ok((target_room_index, iter))
