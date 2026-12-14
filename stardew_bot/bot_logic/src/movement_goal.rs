@@ -1269,6 +1269,11 @@ impl BotGoal for ChairJumpGoal {
         let player_tile = player.tile();
         let chair_tile = self.chair_jump.chair_tile;
 
+        let cleanup = MenuCloser::new();
+        if !cleanup.is_completed(game_state) {
+            return Ok(cleanup.into());
+        }
+
         if player_tile.chessboard_dist(chair_tile) > 1 {
             actions.log("Too far from chair tile");
             // Something has gone wrong in the setup, so bail out and
