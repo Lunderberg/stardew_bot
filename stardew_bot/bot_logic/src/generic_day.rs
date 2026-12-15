@@ -140,14 +140,10 @@ impl BotGoal for GenericDay {
                 ))
                 .then(HarvestCropsGoal::new())
                 .then(WaterCropsGoal::new())
-                .then(
-                    ClearFarmGoal::new()
-                        .stop_time(2300)
-                        .clear_expanded_trees(true),
-                )
+                .then(ClearFarmGoal::new().stop_time(2300))
                 .then(ExpandTreeFarm::new())
                 .then(StepCountForLuck::new())
-                .then(ClearFarmGoal::new().clear_expanded_trees(true))
+                .then(ClearFarmGoal::new())
                 .then(FishingGoal::new(FishingLocation::Ocean))
         } else if current_day == 5
             || (current_day > 5
@@ -162,11 +158,7 @@ impl BotGoal for GenericDay {
             stack
                 .then(HarvestCropsGoal::new())
                 .then(plant_crops)
-                .then(
-                    ClearFarmGoal::new()
-                        .clear_expanded_trees(true)
-                        .stop_time(1030),
-                )
+                .then(ClearFarmGoal::new().stop_time(1030))
                 .then(
                     InventoryGoal::empty()
                         .with(ItemId::HOE)
@@ -367,7 +359,7 @@ impl BotGoal for GenericDay {
         };
 
         Ok(stack
-            .then(ClearFarmGoal::new().clear_expanded_trees(true))
+            .then(ClearFarmGoal::new())
             .with_interrupt(KeyEventInterrupt::new())
             .with_interrupt(OpportunisticForaging::new(5.0))
             .with_interrupt(CollectNearbyItems::new())

@@ -4,7 +4,9 @@ use geometry::{Rectangle, Vector};
 use itertools::Itertools as _;
 
 use crate::{Error, GameStateExt as _};
-use game_state::{GameState, ItemId, ObjectKind, ResourceClumpKind, TileMap};
+use game_state::{
+    GameState, ItemId, ObjectKind, ResourceClumpKind, TileMap, TreeKind,
+};
 
 use super::LocationExt as _;
 
@@ -68,7 +70,7 @@ impl FarmPlan {
             .map(|i_region| {
                 regions.map(|opt_region| opt_region == &Some(i_region))
             })
-            .map(|region| {
+            .sorted_by_key(|region| {
                 let num_tiles = region.iter_true().count();
 
                 let sum_dist_water = region
@@ -84,10 +86,33 @@ impl FarmPlan {
                     .sum::<u64>();
                 let avg_dist_door = (sum_dist_door as f32) / (num_tiles as f32);
 
-                (region, avg_dist_water + avg_dist_door)
-            })
-            .sorted_by(|(_, a), (_, b)| a.total_cmp(b))
-            .map(|(region, _)| region);
+                let num_oak_trees = farm
+                    .objects
+                    .iter()
+                    .filter(|obj| {
+                        region.is_set(obj.tile)
+                            && matches!(
+                                &obj.kind,
+                                ObjectKind::Tree(tree) if tree.kind==TreeKind::Oak
+                            )
+                    })
+                    .count();
+
+                let centroid = region
+                    .iter_true()
+                    .fold(Vector::<isize>::zero(), |a,b| a+b)
+                    .map(|i| i/(num_tiles as isize));
+                let radius = region
+                    .iter_true()
+                    .map(|tile| tile.chessboard_dist(centroid))
+                    .max()
+                    .expect("At least one tile in region");
+
+                (
+                    num_oak_trees > 5,
+                    (avg_dist_water as isize) + (avg_dist_door as isize) + 5*radius,
+                )
+            });
         let mut arable_regions = Vec::new();
         let mut all_scarecrows: Vec<Vector<isize>> = farm
             .objects

@@ -16,7 +16,7 @@ use super::{
 
 pub struct ClearFarmGoal {
     stop_time: Timestamp,
-    clear_trees: bool,
+    clear_trees: ClearTreesMode,
 
     /// Clear trees types that are added by Stardew Valley Expanded.
     clear_expanded_trees: bool,
@@ -38,6 +38,12 @@ pub struct ClearFarmGoal {
     plan: Option<FarmPlan>,
 }
 
+enum ClearTreesMode {
+    None,
+    OnUpcomingPlots,
+    All,
+}
+
 impl Default for ClearFarmGoal {
     fn default() -> Self {
         Self::new()
@@ -49,8 +55,8 @@ impl ClearFarmGoal {
         Self {
             stop_time: Timestamp::new(2600),
             priority_tiles: HashSet::new(),
-            clear_trees: false,
-            clear_expanded_trees: false,
+            clear_trees: ClearTreesMode::OnUpcomingPlots,
+            clear_expanded_trees: true,
             clear_stone: true,
             use_stamina: true,
             use_priority_tiles: true,
@@ -97,6 +103,11 @@ impl ClearFarmGoal {
 
     #[allow(dead_code)]
     pub fn clear_trees(self, clear_trees: bool) -> Self {
+        let clear_trees = if clear_trees {
+            ClearTreesMode::All
+        } else {
+            ClearTreesMode::None
+        };
         Self {
             clear_trees,
             ..self
@@ -324,6 +335,19 @@ impl BotGoal for ClearFarmGoal {
         self.fill_farm_plan(game_state)?;
         let plan = self.plan.as_ref().unwrap();
 
+        let num_regions = plan
+            .arable_regions
+            .iter()
+            .map(|region| region.plantable.len())
+            .scan(0usize, |cumsum, num_tiles| {
+                *cumsum += num_tiles;
+                Some(*cumsum)
+            })
+            .enumerate()
+            .find(|(_, cumsum)| *cumsum > 200)
+            .map(|(i, _)| i + 1)
+            .unwrap_or_else(|| plan.arable_regions.len());
+
         let iter_objects = farm
             .objects
             .iter()
@@ -334,14 +358,27 @@ impl BotGoal for ClearFarmGoal {
                     match &obj.kind {
                         ObjectKind::Tree(Tree { is_stump: true, .. }) => true,
                         ObjectKind::Tree(tree) => {
-                            (self.clear_trees
-                                && tree.growth_stage > 0
-                                && !plan.is_planned_tree(obj.tile))
-                                || (self.clear_expanded_trees
-                                    && matches!(
-                                        tree.kind,
-                                        TreeKind::Fir | TreeKind::Birch
-                                    ))
+                            if self.clear_expanded_trees
+                                && matches!(
+                                    tree.kind,
+                                    TreeKind::Fir | TreeKind::Birch
+                                )
+                            {
+                                true
+                            } else {
+                                (match self.clear_trees {
+                                    ClearTreesMode::None => false,
+                                    ClearTreesMode::OnUpcomingPlots => plan
+                                        .arable_regions
+                                        .iter()
+                                        .take(num_regions)
+                                        .any(|region| {
+                                            region.map.is_set(obj.tile)
+                                        }),
+                                    ClearTreesMode::All => true,
+                                }) && tree.growth_stage > 0
+                                    && !plan.is_planned_tree(obj.tile)
+                            }
                         }
                         ObjectKind::Stone(_) => self.clear_stone,
 
