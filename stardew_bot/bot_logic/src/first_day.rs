@@ -6,7 +6,7 @@ use itertools::Itertools as _;
 
 use crate::{
     ActivateTile, ClearTreeGoal, Error, GameAction, GiveGiftGoal, GoToRoomGoal,
-    LocationExt as _, PickUpFurnitureGoal, UpgradeBackpackGoal,
+    LocationExt as _, MoveAdjacentTo, PickUpFurnitureGoal, UpgradeBackpackGoal,
     bot_logic::BotInterrupt, predictors::FarmCoalRockPredictor,
 };
 use game_state::{
@@ -122,9 +122,7 @@ impl BotGoal for FirstDay {
             .is_some();
         if should_pick_up_forest_sword && can_pick_up_forest_sword {
             let tile = Vector::<isize>::new(60, 148);
-            let movement =
-                MovementGoal::new("Custom_ForestWest", tile.map(|x| x as f32))
-                    .with_tolerance(1.1);
+            let movement = MoveAdjacentTo::new("Custom_ForestWest", tile);
             if !movement.is_completed(game_state) {
                 return Ok(movement.into());
             }

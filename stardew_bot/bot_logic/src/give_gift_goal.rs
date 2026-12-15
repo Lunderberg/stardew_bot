@@ -1,7 +1,7 @@
 use game_state::{Friendship, GameState, ItemId};
 
 use crate::{
-    Error, GameAction, MenuCloser, MovementGoal, SelectItemGoal,
+    Error, GameAction, MenuCloser, MoveAdjacentTo, SelectItemGoal,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult, LogicStack},
 };
 
@@ -92,7 +92,7 @@ impl BotGoal for GiveGiftGoal {
         {
             let game_tick = game_state.globals.game_tick;
             let stack = LogicStack::new()
-                .then(MovementGoal::new(room, tile.into()).with_tolerance(1.0))
+                .then(MoveAdjacentTo::new(room, tile))
                 .cancel_if(move |game_state| {
                     game_state.globals.game_tick > game_tick + 60
                 });

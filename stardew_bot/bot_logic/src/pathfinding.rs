@@ -189,17 +189,14 @@ struct LocalMovement {
 
 /// Movement that may be taken by the bot as part of pathfinding
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PathStep {
+pub enum PathStep {
     /// The chair jump that should be performed.  This is the
     /// preferred method of movement, as in-game time doesn't pass
     /// when sitting down or standing up.
-    pub chair_jump: Option<ChairJump>,
+    Chair(ChairJump),
 
-    /// The direction that may be walked.  This is a backup, either if
-    /// a chair jump cannot be performed (e.g. not at correct location
-    /// within tile) or if no chair jump is available for that tile
-    /// (e.g. cannot place chair at any nearby location).
-    pub walk_dir: Direction,
+    /// The direction that may be walked.
+    Walk(Direction),
 }
 
 /// A chair-jump that should be performed as part of moving between
@@ -648,10 +645,7 @@ impl<'a> Pathfinding<'a> {
                     .map(|target_tile| target_tile - tile)
                     .min_by_key(|offset| offset.mag2())
                     .expect("Must have at least one target tile");
-                PathStep {
-                    walk_dir: offset.closest_direction(),
-                    chair_jump: None,
-                }
+                PathStep::Walk(offset.closest_direction())
             })
         })
     }
@@ -968,6 +962,15 @@ impl<'gs> GlobalPathfinding<'gs> {
         .map(|iter| {
             iter.map(|entry| ((entry.room_index, entry.tile), entry.dist))
         })
+    }
+}
+
+impl PathStep {
+    pub fn chair_jump(&self) -> Option<ChairJump> {
+        match self {
+            PathStep::Chair(chair_jump) => Some(*chair_jump),
+            _ => None,
+        }
     }
 }
 
@@ -1505,13 +1508,10 @@ impl LocalMovement {
 
                 let new_dist = prev_dist + tile_dist + additional_cost;
 
-                let step = PathStep {
-                    chair_jump: None,
-                    walk_dir: match self.search_dir {
-                        SearchDirection::Forward => dir,
-                        SearchDirection::Reverse => dir.opposite(),
-                    },
-                };
+                let step = PathStep::Walk(match self.search_dir {
+                    SearchDirection::Forward => dir,
+                    SearchDirection::Reverse => dir.opposite(),
+                });
 
                 DijkstraEntry {
                     room_index: prev_room,
@@ -1525,6 +1525,7 @@ impl LocalMovement {
         let iter_chair_jump = Direction::VALUES
             .into_iter()
             .cartesian_product(CardinalDirection::VALUES)
+            .filter(move |_| !is_tool_swing)
             .filter(|_| {
                 matches!(self.movement_rules.kind, MovementKind::ChairJump)
             })
@@ -1550,10 +1551,7 @@ impl LocalMovement {
                     chair_tile,
                     facing: stand_up_dir,
                 };
-                let step = PathStep {
-                    chair_jump: Some(chair_jump),
-                    walk_dir: sit_down_dir,
-                };
+                let step = PathStep::Chair(chair_jump);
                 let tile_dist = match sit_down_dir {
                     Direction::North
                     | Direction::East
@@ -1612,7 +1610,7 @@ impl LocalMovement {
             .filter(|next| {
                 let chair_jump = next
                     .step
-                    .and_then(|step| step.chair_jump)
+                    .and_then(|step| step.chair_jump())
                     .expect("Constructed as chair jump");
 
                 let can_place_chair = self
@@ -1754,11 +1752,9 @@ impl<'gs> Iterator for IterDijkstraGlobal<'gs> {
                                 room_index: warp.i_target_room,
                                 tile: warp.target_location,
                                 dist: entry.dist + 1,
-                                step: Some(PathStep {
-                                    chair_jump: None,
-                                    walk_dir: (warp.location - tile)
-                                        .closest_direction(),
-                                }),
+                                step: Some(PathStep::Walk(
+                                    (warp.location - tile).closest_direction(),
+                                )),
                                 should_propagate: true,
                             }),
                     )

@@ -1,6 +1,6 @@
 use geometry::Vector;
 
-use crate::{Error, GameAction, MovementGoal};
+use crate::{Error, GameAction, MoveAdjacentTo};
 use game_state::{GameState, ItemId};
 
 use super::{
@@ -113,8 +113,7 @@ impl BotGoal for RepairBeachBridgeGoal {
             return Ok(prepare.into());
         }
 
-        let movement =
-            MovementGoal::new("Beach", bridge_tile.into()).with_tolerance(1.0);
+        let movement = MoveAdjacentTo::new("Beach", bridge_tile);
         if !movement.is_completed(game_state) {
             // Move to within range of the bridge tile.  This is done
             // explicitly, rather than as part of the `ActivateTile`

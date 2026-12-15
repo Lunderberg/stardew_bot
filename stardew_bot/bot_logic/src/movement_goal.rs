@@ -35,6 +35,7 @@ pub struct MovementGoal {
     target_position: Vector<f32>,
     tolerance: f32,
     clear_breakables: bool,
+    prefer_adjacent_tile: bool,
 }
 
 #[derive(Clone)]
@@ -61,6 +62,11 @@ pub struct LocalMovementGoal {
 
     /// How close the bot should be to the target location.
     tolerance: f32,
+
+    /// If true, prefer landing on the tile adjacent to the target
+    /// tile.  If false (default), prefer landing exactly on the
+    /// target tile.
+    prefer_adjacent_tile: bool,
 
     /// If true and if the player has a suitable weapon, objects that
     /// are breakable without using stamina (e.g. fiber, barrels in
@@ -232,12 +238,20 @@ impl MovementGoal {
             target_position,
             tolerance: WAYPOINT_TOLERANCE,
             clear_breakables: false,
+            prefer_adjacent_tile: false,
         }
     }
 
     #[allow(dead_code)]
     pub fn with_tolerance(self, tolerance: f32) -> Self {
         Self { tolerance, ..self }
+    }
+
+    pub fn prefer_adjacent_tile(self, prefer_adjacent_tile: bool) -> Self {
+        Self {
+            prefer_adjacent_tile,
+            ..self
+        }
     }
 
     pub fn clear_breakables(self, clear_breakables: bool) -> Self {
@@ -352,25 +366,22 @@ impl MovementGoal {
                 let warp_kind =
                     b.warp_index.map(|index| loc.warps[index].kind.clone());
 
-                let opt_tolerance = match warp_kind {
-                    None | Some(WarpKind::Automatic) => None,
+                let prefer_adjacent_tile = match warp_kind {
+                    None | Some(WarpKind::Automatic) => false,
                     Some(
                         WarpKind::Door
                         | WarpKind::LockedDoor { .. }
                         | WarpKind::Minecart { .. },
-                    ) => Some(1.4),
+                    ) => true,
                 };
-                let goal = LocalMovementGoal::new(
+
+                LocalMovementGoal::new(
                     loc.name.clone(),
                     tile.map(|x| x as f32),
                     warp_kind,
                 )
-                .clear_breakables(self.clear_breakables);
-                if let Some(tolerance) = opt_tolerance {
-                    goal.with_tolerance(tolerance)
-                } else {
-                    goal
-                }
+                .clear_breakables(self.clear_breakables)
+                .prefer_adjacent_tile(prefer_adjacent_tile)
             })
             .collect();
 
@@ -421,6 +432,7 @@ impl MovementGoal {
                     self.target_position,
                     None,
                 )
+                .prefer_adjacent_tile(self.prefer_adjacent_tile)
                 .with_tolerance(self.tolerance)
                 .clear_breakables(self.clear_breakables),
             ),
@@ -464,7 +476,7 @@ impl BotGoal for MoveAdjacentTo {
 
         let copy = self.clone();
         Ok(MovementGoal::new(self.room.clone(), self.tile.into())
-            .with_tolerance(1.5)
+            .prefer_adjacent_tile(true)
             .cancel_if(move |game_state| copy.is_completed(game_state))
             .into())
     }
@@ -515,6 +527,7 @@ impl LocalMovementGoal {
             target_position: position,
             direction_map: None,
             tolerance: WAYPOINT_TOLERANCE,
+            prefer_adjacent_tile: false,
             warp_kind,
             previous_position: None,
             breakable_objects: None,
@@ -524,6 +537,13 @@ impl LocalMovementGoal {
 
     fn with_tolerance(self, tolerance: f32) -> Self {
         Self { tolerance, ..self }
+    }
+
+    fn prefer_adjacent_tile(self, prefer_adjacent_tile: bool) -> Self {
+        Self {
+            prefer_adjacent_tile,
+            ..self
+        }
     }
 
     pub fn clear_breakables(self, clear_breakables: bool) -> Self {
@@ -642,7 +662,7 @@ impl LocalMovementGoal {
             .clear_breakables(self.can_clear_breakables(game_state))
             .allow_chair_jump()
             .npc_proximity_cost(300)
-            .include_border(self.tolerance >= 1.0)
+            .include_border(self.prefer_adjacent_tile)
             .direction_map(target_tile);
 
         Ok(map)
@@ -683,13 +703,14 @@ impl LocalMovementGoal {
 
         let opt_chair_jump = map
             .get(player_tile)
-            .and_then(|movement| movement.chair_jump);
+            .and_then(|movement| movement.chair_jump());
         let Some(chair_jump) = opt_chair_jump else {
             return Ok(None);
         };
 
-        let stand_up_tile = chair_jump.stand_up_tile();
-        if self.tolerance > 1.0 && stand_up_tile == target_tile {
+        if self.prefer_adjacent_tile
+            && chair_jump.stand_up_tile() == target_tile
+        {
             // We're trying to get next to a tile, not directly on top
             // of it.  The proposed chair jump would move directly
             // onto the target tile, without an opportunity to stop
@@ -914,22 +935,39 @@ impl BotGoal for LocalMovementGoal {
                 }
             })?;
 
-            let tile_offset = player_position - player_tile.map(|x| x as f32);
-            let on_west_edge = tile_offset.right < -0.2;
-            let on_east_edge = tile_offset.right > 0.2;
-            let on_north_edge = tile_offset.down < -0.2;
-            let on_south_edge = tile_offset.down > 0.2;
+            match movement {
+                PathStep::Chair(_) => {
+                    // We want to perform a chair jump, but are not
+                    // currently lined up for it.  Walk towards the
+                    // center of the current tile in order to prepare
+                    // for a chair jump.
+                    let tile_center: Vector<f32> = player_tile.into();
+                    (tile_center - player.center_pos()).closest_direction()
+                }
+                PathStep::Walk(walk_dir) => {
+                    // We are walking on foot.  Travel in the
+                    // specified direction, centering within the
+                    // current tile to avoid any upcoming collisions.
+                    let tile_offset =
+                        player_position - player_tile.map(|x| x as f32);
+                    let on_west_edge = tile_offset.right < -0.2;
+                    let on_east_edge = tile_offset.right > 0.2;
+                    let on_north_edge = tile_offset.down < -0.2;
+                    let on_south_edge = tile_offset.down > 0.2;
 
-            match movement.walk_dir {
-                Direction::North if on_west_edge => Direction::NorthEast,
-                Direction::North if on_east_edge => Direction::NorthWest,
-                Direction::South if on_west_edge => Direction::SouthEast,
-                Direction::South if on_east_edge => Direction::SouthWest,
-                Direction::East if on_north_edge => Direction::SouthEast,
-                Direction::East if on_south_edge => Direction::NorthEast,
-                Direction::West if on_north_edge => Direction::SouthWest,
-                Direction::West if on_south_edge => Direction::NorthWest,
-                other => other,
+                    use Direction as Dir;
+                    match walk_dir {
+                        Dir::North if on_west_edge => Dir::NorthEast,
+                        Dir::North if on_east_edge => Dir::NorthWest,
+                        Dir::South if on_west_edge => Dir::SouthEast,
+                        Dir::South if on_east_edge => Dir::SouthWest,
+                        Dir::East if on_north_edge => Dir::SouthEast,
+                        Dir::East if on_south_edge => Dir::NorthEast,
+                        Dir::West if on_north_edge => Dir::SouthWest,
+                        Dir::West if on_south_edge => Dir::NorthWest,
+                        other => other,
+                    }
+                }
             }
         };
 
@@ -950,7 +988,10 @@ impl BotGoal for LocalMovementGoal {
                 let breakables =
                     self.breakable_objects.as_mut().expect("Just populated");
 
-                let next_tile = player_tile + movement.walk_dir.offset();
+                let next_tile = match movement {
+                    PathStep::Chair(chair_jump) => chair_jump.stand_up_tile(),
+                    PathStep::Walk(dir) => player_tile + dir.offset(),
+                };
                 if !breakables.contains(&next_tile) {
                     break 'breakable;
                 }

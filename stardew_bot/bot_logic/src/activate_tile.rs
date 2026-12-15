@@ -1,12 +1,9 @@
 use game_state::GameState;
 use geometry::Vector;
 
-use crate::{Error, GameAction};
+use crate::{Error, GameAction, MoveAdjacentTo};
 
-use super::{
-    MovementGoal,
-    bot_logic::{ActionCollector, BotGoal, BotGoalResult},
-};
+use super::bot_logic::{ActionCollector, BotGoal, BotGoalResult};
 
 pub struct ActivateTile {
     room: String,
@@ -52,9 +49,7 @@ impl BotGoal for ActivateTile {
             return Ok(BotGoalResult::InProgress);
         }
 
-        let movement =
-            MovementGoal::new(self.room.clone(), self.tile.map(|x| x as f32))
-                .with_tolerance(1.4);
+        let movement = MoveAdjacentTo::new(self.room.clone(), self.tile);
         Ok(movement.into())
     }
 }

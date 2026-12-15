@@ -1,12 +1,12 @@
 use geometry::{Direction, Vector};
 use itertools::Itertools as _;
 
-use crate::{Error, GameAction};
+use crate::{Error, GameAction, MoveAdjacentTo};
 use game_state::{GameState, Item, ItemCategory, ItemId};
 
 use super::{
     MovementGoal, SelectItemGoal,
-    bot_logic::{ActionCollector, BotGoal, BotGoalResult, LogicStack},
+    bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
 
 pub struct UseItemOnTile {
@@ -67,42 +67,29 @@ impl BotGoal for UseItemOnTile {
             && game_state.get_room(&self.room)?.is_water(self.tile);
         let is_scythe = self.item.id == ItemId::SCYTHE;
 
-        let target_tile = self.tile;
-        let is_within_range = move |game_state: &GameState| -> bool {
-            !refilling_watering_can
-                && !is_scythe
-                && game_state.player.tile().chessboard_dist(target_tile) <= 1
-        };
-
-        let threshold = if refilling_watering_can {
+        if refilling_watering_can || is_scythe {
             // Move closer to the edge of the water.  This avoids some
             // edge conditions where the watering can isn't quite
             // within range of the refill.
-            1.0
-        } else if is_scythe {
+            //
             // Using the scythe to clear multiple tiles, including
             // grass.  Walk as close to the target tile as possible.
-            1.0
+            let movement =
+                MovementGoal::new(self.room.clone(), self.tile.into())
+                    .with_tolerance(1.0);
+            if !movement.is_completed(game_state) {
+                return Ok(movement.into());
+            }
         } else {
             // Threshold allowing 1 tile in any direction, including
             // diagonals.  This case won't typically hit the
             // threshold, and will instead be cancelled based on tile
             // adjacency.
-            1.5
+            let movement = MoveAdjacentTo::new(self.room.clone(), self.tile);
+            if !movement.is_completed(game_state) {
+                return Ok(movement.into());
+            }
         };
-        let movement = MovementGoal::new(self.room.clone(), self.tile.into())
-            .with_tolerance(threshold);
-
-        if !movement.is_completed(game_state) && !is_within_range(game_state) {
-            let room_name = player.room_name.clone();
-            let goal = LogicStack::new()
-                .then(movement)
-                .cancel_if(is_within_range)
-                .cancel_if(move |game_state| {
-                    game_state.player.room_name != room_name
-                });
-            return Ok(goal.into());
-        }
 
         let requires_adjacent_tile = match self.item.id.item_id.as_ref() {
             "(T)Pickaxe" | "(T)Axe" | "(T)Hoe" => true,
