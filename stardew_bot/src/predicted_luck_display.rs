@@ -64,6 +64,7 @@ impl WidgetWindow<Error> for PredictedLuckDisplay {
             };
 
             Row::new([
+                Text::raw(format!("{}", prediction.total_steps)),
                 Text::raw(format!("{additional_steps}")),
                 luck_column,
                 friendship_column,
@@ -73,13 +74,14 @@ impl WidgetWindow<Error> for PredictedLuckDisplay {
         let table = Table::new(
             iter_rows,
             [
-                Constraint::Min(15),
+                Constraint::Min(10),
+                Constraint::Min(10),
                 Constraint::Min(5),
                 Constraint::Percentage(100),
             ],
         )
         .header(
-            Row::new(["Steps", "Luck", "Gifter"]).style(
+            Row::new(["Steps", "Delta", "Luck", "Gifter"]).style(
                 Style::default()
                     .bg(Color::Blue)
                     .fg(Color::LightCyan)

@@ -9,6 +9,9 @@ pub struct StepCountPredictor {
 
 #[derive(Debug)]
 pub struct StepCountPrediction {
+    /// The total number of steps at the end of this day.
+    pub total_steps: u32,
+
     /// The index in `game_state.player.friendships` of the NPC who
     /// will attempt to give a gift to the player.
     pub friendship_index: usize,
@@ -115,6 +118,7 @@ impl StepCountPredictor {
             daily_luck,
             friendship_index,
             min_hearts_for_gift,
+            total_steps: self.steps_taken + additional_steps,
         }
     }
 }
