@@ -130,6 +130,7 @@ impl BotGoal for GenericDay {
                 .then(harvest)
         } else if current_day == 4 {
             stack
+                .then(ClearFarmGoal::new().stop_time(620).target_wood(50))
                 .then(FishingGoal::new(FishingLocation::Lake).stop_time(1200))
                 .then(ShipMostFishGoal::new().sell_to_willy(true))
                 .then(PickUpUpgradedTool::new())
@@ -140,7 +141,7 @@ impl BotGoal for GenericDay {
                 ))
                 .then(HarvestCropsGoal::new())
                 .then(WaterCropsGoal::new())
-                .then(ClearFarmGoal::new().stop_time(2300))
+                .then(ClearFarmGoal::new().stop_time(2300).target_wood(400))
                 .then(ExpandTreeFarm::new())
                 .then(StepCountForLuck::new())
                 .then(ClearFarmGoal::new())

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use geometry::Vector;
 use itertools::Itertools as _;
 
-use crate::{ClearTreeGoal, Error, FarmPlan, MovementGoal};
+use crate::{ClearTreeGoal, Error, FarmPlan, ItemIterExt as _, MovementGoal};
 use game_state::{
     GameState, ItemId, ObjectKind, ResourceClumpKind, Timestamp, Tree, TreeKind,
 };
@@ -17,6 +17,10 @@ use super::{
 pub struct ClearFarmGoal {
     stop_time: Timestamp,
     clear_trees: ClearTreesMode,
+
+    /// If set, allow clearing Pine/Maple trees to reach the target
+    /// amount of wood.
+    target_wood: Option<usize>,
 
     /// Clear trees types that are added by Stardew Valley Expanded.
     clear_expanded_trees: bool,
@@ -56,6 +60,7 @@ impl ClearFarmGoal {
             stop_time: Timestamp::new(2600),
             priority_tiles: HashSet::new(),
             clear_trees: ClearTreesMode::OnUpcomingPlots,
+            target_wood: None,
             clear_expanded_trees: true,
             clear_stone: true,
             use_stamina: true,
@@ -110,6 +115,13 @@ impl ClearFarmGoal {
         };
         Self {
             clear_trees,
+            ..self
+        }
+    }
+
+    pub fn target_wood(self, target_wood: usize) -> Self {
+        Self {
+            target_wood: Some(target_wood),
             ..self
         }
     }
@@ -348,6 +360,17 @@ impl BotGoal for ClearFarmGoal {
             .map(|(i, _)| i + 1)
             .unwrap_or_else(|| plan.arable_regions.len());
 
+        let below_target_wood = self
+            .target_wood
+            .map(|target_wood| -> Result<_, Error> {
+                let current_wood = game_state
+                    .iter_accessible_items()?
+                    .item_count(&ItemId::WOOD);
+                Ok(current_wood < target_wood)
+            })
+            .transpose()?
+            .unwrap_or(false);
+
         let iter_objects = farm
             .objects
             .iter()
@@ -358,15 +381,21 @@ impl BotGoal for ClearFarmGoal {
                     match &obj.kind {
                         ObjectKind::Tree(Tree { is_stump: true, .. }) => true,
                         ObjectKind::Tree(tree) => {
-                            if self.clear_expanded_trees
+                            let is_valid_kind = if self.clear_expanded_trees
                                 && matches!(
                                     tree.kind,
                                     TreeKind::Fir | TreeKind::Birch
+                                ) {
+                                true
+                            } else if below_target_wood
+                                && matches!(
+                                    tree.kind,
+                                    TreeKind::Maple | TreeKind::Pine
                                 )
                             {
-                                true
+                                tree.growth_stage >= 5
                             } else {
-                                (match self.clear_trees {
+                                match self.clear_trees {
                                     ClearTreesMode::None => false,
                                     ClearTreesMode::OnUpcomingPlots => plan
                                         .arable_regions
@@ -376,9 +405,11 @@ impl BotGoal for ClearFarmGoal {
                                             region.map.is_set(obj.tile)
                                         }),
                                     ClearTreesMode::All => true,
-                                }) && tree.growth_stage > 0
-                                    && !plan.is_planned_tree(obj.tile)
-                            }
+                                }
+                            };
+                            is_valid_kind
+                                && tree.growth_stage > 0
+                                && !plan.is_planned_tree(obj.tile)
                         }
                         ObjectKind::Stone(_) => self.clear_stone,
 

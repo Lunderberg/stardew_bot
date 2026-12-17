@@ -510,6 +510,8 @@ pub trait ItemIterExt {
     /// available.  Items with different qualities are collected under
     /// separate entries.
     fn item_counts(self) -> HashMap<ItemId, usize>;
+
+    fn item_count(self, id: &ItemId) -> usize;
 }
 
 impl<Iter> ItemIterExt for Iter
@@ -531,6 +533,14 @@ where
         }
 
         counts
+    }
+
+    fn item_count(self, id: &ItemId) -> usize {
+        use detail::ItemOrItemRef;
+
+        self.filter(|item| item.item_id_ref() == id)
+            .map(|item| item.count())
+            .sum()
     }
 }
 

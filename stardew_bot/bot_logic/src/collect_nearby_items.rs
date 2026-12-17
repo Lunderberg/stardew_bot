@@ -25,6 +25,12 @@ struct WalkTowardDebris {
     goal_dist_squared: f32,
 }
 
+struct PickUpCluster {
+    room: String,
+    center: Vector<f32>,
+    radius: f32,
+}
+
 impl Default for CollectNearbyItems {
     fn default() -> Self {
         Self::new()
@@ -176,23 +182,16 @@ impl BotInterrupt for CollectNearbyItems {
             return Ok(Some(goal.into()));
         }
 
-        if let Some(movement) = self
-            .nearby_cluster(game_state)?
-            .filter(|cluster| {
-                // If the cluster is right on top of the player, the
-                // movement goal will terminate immediately.
-                // Therefore, skip these cases.
-                let dist = game_state.player.center_pos().dist(*cluster);
-                dist > search_radius
-            })
-            .map(|cluster| {
-                MovementGoal::new(game_state.player.room_name.clone(), cluster)
-                    .with_tolerance(goal_dist)
-            })
-            .filter(|movement| !movement.is_completed(game_state))
-        {
-            self.previous_trigger = Some(game_state.globals.game_tick);
-            return Ok(Some(movement.into()));
+        if let Some(center) = self.nearby_cluster(game_state)? {
+            let pickup = PickUpCluster {
+                room: game_state.player.room_name.clone(),
+                center,
+                radius: self.cluster_radius,
+            };
+            if !pickup.is_completed(game_state)? {
+                self.previous_trigger = Some(game_state.globals.game_tick);
+                return Ok(Some(pickup.into()));
+            }
         }
 
         Ok(None)
@@ -252,5 +251,96 @@ impl BotGoal for WalkTowardDebris {
         }
 
         Ok(BotGoalResult::Completed)
+    }
+}
+
+impl PickUpCluster {
+    pub fn is_completed(&self, game_state: &GameState) -> Result<bool, Error> {
+        Ok(self.iter_items(game_state)?.next().is_none())
+    }
+
+    fn iter_items<'a>(
+        &'a self,
+        game_state: &'a GameState,
+    ) -> Result<
+        impl Iterator<Item = (Vector<f32>, f32, Vector<isize>)> + 'a,
+        Error,
+    > {
+        let loc = game_state.get_room(&self.room)?;
+
+        let player_tile = game_state.player.tile();
+        let reachable = loc
+            .pathfinding(&game_state.statics)
+            .allow_chair_jump()
+            .reachable(player_tile);
+
+        let iter = loc
+            .items
+            .iter()
+            .map(|item| item.position / 64.0)
+            .map(|pos| (pos, pos.dist(self.center)))
+            .filter(|(_, dist)| *dist < self.radius)
+            .filter_map(move |(pos, dist)| {
+                let stand_on = pos
+                    .as_tile()
+                    .iter_nearby()
+                    .filter(|&tile| reachable.is_set(tile))
+                    .min_by(|&a, &b| {
+                        let a: Vector<f32> = a.into();
+                        let b: Vector<f32> = b.into();
+                        a.dist(pos).total_cmp(&b.dist(pos))
+                    })?;
+                Some((pos, dist, stand_on))
+            });
+
+        Ok(iter)
+    }
+}
+
+impl BotGoal for PickUpCluster {
+    fn description(&self) -> std::borrow::Cow<'static, str> {
+        "Pick up items".into()
+    }
+
+    fn apply(
+        &mut self,
+        game_state: &GameState,
+        _actions: &mut ActionCollector,
+    ) -> Result<BotGoalResult, Error> {
+        if game_state.player.room_name != self.room {
+            return Ok(BotGoalResult::Completed);
+        }
+
+        let loc = game_state.get_room(&self.room)?;
+
+        let player_tile = game_state.player.tile();
+
+        let opt_next_item = self
+            .iter_items(game_state)?
+            .min_by(|(_, dist_a, _), (_, dist_b, _)| dist_a.total_cmp(dist_b));
+
+        let Some((pos, _, stand_on)) = opt_next_item else {
+            return Ok(BotGoalResult::Completed);
+        };
+
+        let target_pos = if pos.as_tile() == stand_on || player_tile == stand_on
+        {
+            pos
+        } else {
+            stand_on.into()
+        };
+
+        let num_items = loc.items.len();
+        let room_name = self.room.clone();
+        Ok(MovementGoal::new(self.room.clone(), target_pos)
+            .with_tolerance(0.5)
+            .cancel_if(move |game_state| {
+                game_state
+                    .get_room(&room_name)
+                    .map(|loc| loc.items.len())
+                    .unwrap_or(0)
+                    != num_items
+            })
+            .into())
     }
 }
