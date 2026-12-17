@@ -1,7 +1,7 @@
 use game_state::GameState;
 use geometry::Vector;
 
-use crate::{Error, GameAction};
+use crate::{Error, GameAction, PauseForItemPickup};
 
 use super::{
     LocationExt as _, MovementGoal,
@@ -21,8 +21,8 @@ pub struct CollectNearbyItems {
 }
 
 struct WalkTowardDebris {
-    search_radius_squared: f32,
-    goal_dist_squared: f32,
+    search_radius: f32,
+    goal_dist: f32,
 }
 
 struct PickUpCluster {
@@ -59,16 +59,8 @@ impl CollectNearbyItems {
     /// The search radius, in tiles, between the player and the debris
     /// to be picked up.
     fn search_radius(&self, game_state: &GameState) -> f32 {
-        self.search_radius.unwrap_or_else(|| {
-            let bonus_pixels = game_state
-                .player
-                .equipment
-                .iter()
-                .map(|item| item.id.bonus_magnetism_pixels())
-                .sum::<isize>();
-            let magnetic_radius = 2.0 + (bonus_pixels as f32) / 64.0;
-            magnetic_radius + 0.1
-        })
+        self.search_radius
+            .unwrap_or_else(|| game_state.player.magnetic_radius_tiles() + 0.1)
     }
 
     fn iter_items_within_radius(
@@ -170,11 +162,16 @@ impl BotInterrupt for CollectNearbyItems {
             return Ok(None);
         }
 
+        let pause_pickup = PauseForItemPickup::new();
+        if pause_pickup.item_nearly_out_of_range(game_state)? {
+            return Ok(Some(pause_pickup.into()));
+        }
+
         let search_radius = self.search_radius(game_state);
         let goal_dist = search_radius - 0.55;
         let goal = WalkTowardDebris {
-            search_radius_squared: search_radius * search_radius,
-            goal_dist_squared: goal_dist * goal_dist,
+            search_radius: search_radius,
+            goal_dist: goal_dist,
         };
 
         if !goal.is_completed(game_state)? {
@@ -216,11 +213,10 @@ impl WalkTowardDebris {
             .items
             .iter()
             .filter(|item| inventory.can_add(item))
-            .map(move |item| item.position / 64.0 - player_pos)
+            .map(move |item| item.tile_pos() - player_pos)
             .filter(|offset| {
-                let dist2 = offset.mag2();
-                self.goal_dist_squared < dist2
-                    && dist2 < self.search_radius_squared
+                let dist = offset.right.abs().max(offset.down.abs());
+                self.goal_dist < dist && dist < self.search_radius
             });
 
         Ok(iter)
@@ -229,11 +225,7 @@ impl WalkTowardDebris {
 
 impl BotGoal for WalkTowardDebris {
     fn description(&self) -> std::borrow::Cow<'static, str> {
-        format!(
-            "Walk toward debris within {} tiles",
-            self.search_radius_squared
-        )
-        .into()
+        format!("Walk toward debris within {} tiles", self.search_radius).into()
     }
 
     fn apply(
@@ -322,6 +314,11 @@ impl BotGoal for PickUpCluster {
         let Some((pos, _, stand_on)) = opt_next_item else {
             return Ok(BotGoalResult::Completed);
         };
+
+        let pickup = PauseForItemPickup::new();
+        if !pickup.is_completed(game_state)? {
+            return Ok(pickup.into());
+        }
 
         let target_pos = if pos.as_tile() == stand_on || player_tile == stand_on
         {

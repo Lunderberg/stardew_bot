@@ -564,6 +564,16 @@ impl PlayerState {
             .get(self.active_hotbar_index)
             .and_then(|opt_item| opt_item.as_ref())
     }
+
+    /// The player's current magnetic radius, in tiles.
+    pub fn magnetic_radius_tiles(&self) -> f32 {
+        let bonus_pixels = self
+            .equipment
+            .iter()
+            .map(|item| item.id.bonus_magnetism_pixels())
+            .sum::<isize>();
+        2.0 + (bonus_pixels as f32) / 64.0
+    }
 }
 
 impl PlayerSkills {

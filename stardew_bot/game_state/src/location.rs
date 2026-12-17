@@ -1702,14 +1702,20 @@ impl Location {
                         let pos = chunk.position.Field.value;
                         let item_id = debris.itemId.value.read_string();
                         let item_quality = debris.netItemQuality.value;
-                        // Use the final resting Y position of the
-                        // chunk, not the current Y position.  The
-                        // current Y position will be closer to the
-                        // top of the screen to simulate a Z axis.
-                        let debris_Y = debris
-                            .netChunkFinalYLevel
-                            .value
-                            .prim_cast::<f32>();
+
+                        // Until the item has stopped bouncing, use
+                        // the final resting Y position of the chunk,
+                        // not the current Y position.  The current Y
+                        // position will be closer to the top of the
+                        // screen to simulate a Z axis.
+                        let debris_Y = if chunk.bounces <= 2i32 {
+                            debris
+                                .netChunkFinalYLevel
+                                .value
+                                .prim_cast::<f32>()
+                        } else {
+                            pos.Y
+                        };
 
                         let item = debris.netItem.value;
                         let count = if item.is_some() {
@@ -3564,7 +3570,9 @@ impl Building {
 impl FloatingItem {
     /// The location of the item, in tile coordinates
     pub fn tile_pos(&self) -> Vector<f32> {
-        self.position / 64.0
+        //self.position.map(|i| (i - 32.0) / 64.0)
+        self.position.map(|i| i / 64.0)
+        // self.position.map(|i| (i + 32.0) / 64.0)
     }
 }
 

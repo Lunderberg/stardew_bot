@@ -140,7 +140,10 @@ mod skip_cutscenes;
 pub use skip_cutscenes::*;
 
 mod collect_nearby_items;
-pub use collect_nearby_items::CollectNearbyItems;
+pub use collect_nearby_items::*;
+
+mod pause_for_item_pickup;
+pub use pause_for_item_pickup::*;
 
 mod menu_closer;
 pub use menu_closer::*;

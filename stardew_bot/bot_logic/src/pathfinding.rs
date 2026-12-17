@@ -614,6 +614,78 @@ impl<'a> Pathfinding<'a> {
         distances
     }
 
+    pub fn traveling_salesman(&self, points: &[Vector<isize>]) -> Vec<usize> {
+        let distance_matrix: Vec<u64> = points
+            .iter()
+            .flat_map(|from| {
+                let dist_map = self.scaled_distances(*from);
+                points.iter().map(move |to| {
+                    dist_map
+                        .get_opt(*to)
+                        .cloned()
+                        .expect("All points should be reachable")
+                })
+            })
+            .collect();
+        let n = points.len();
+        let get_dist =
+            |i: usize, j: usize| -> u64 { distance_matrix[j * n + i] };
+
+        let mut path: Vec<usize> = (0..n).collect();
+        // Initial greedy path
+        for i in 1..(n - 1) {
+            let prev = path[i - 1];
+            let j = (i..(n - 1))
+                .min_by_key(|j| get_dist(prev, path[*j]))
+                .expect("At least one point exists");
+            path.swap(i, j);
+        }
+
+        for _ in 0..3 {
+            // Check pairs of edges, and see whether reversing the
+            // path between those edges would be beneficial.  (N^2
+            // for number of edges, typically 30-ish pieces of
+            // clay to pick up.)
+            //
+            // Technically, I'd then repeat the pairwise checks
+            // until converged, but I want an upper bound on the
+            // compute time, so I limit it to 3 passes.  In
+            // practice, it seems to finish after 1-2 passes
+            // anyways.
+            //
+            // This takes longer to plan than just walking toward
+            // the closest piece of clay, but only for the first
+            // frame of the bot.  Spending the extra 20-25 ms to
+            // plan the route does miss a few frames, but makes
+            // the overall collection be much consistently faster.
+            let mut made_swap = false;
+
+            for i in 1..(n - 2) {
+                for j in (i + 1)..(n - 1) {
+                    // Before: A - B - (mid) - C - D
+                    // After: A - C - (mid reversed) - B - D
+
+                    let a = path[i - 1];
+                    let b = path[i];
+                    let c = path[j];
+                    let d = path[j + 1];
+                    let before = get_dist(a, b) + get_dist(c, d);
+                    let after = get_dist(a, c) + get_dist(b, d);
+                    if after < before {
+                        path[i..=j].reverse();
+                        made_swap = true;
+                    }
+                }
+            }
+
+            if !made_swap {
+                break;
+            }
+        }
+
+        path
+    }
+
     /// Given a target location, return the direction to travel from
     ///
     /// Interrupts are often location-dependent, such as triggering
@@ -1639,7 +1711,7 @@ impl Iterator for IterDijkstra {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            let entry = self.to_visit.pop_first()?;
+            let mut entry = self.to_visit.pop_first()?;
             let tile = entry.tile;
 
             if let Some(finished) = self.finished.get_mut(tile) {
@@ -1659,6 +1731,27 @@ impl Iterator for IterDijkstra {
                     });
             }
 
+            if self.movement.movement_rules.include_border
+                && matches!(self.movement.search_dir, SearchDirection::Forward)
+            {
+                // The tile's distance include the penalty required to
+                // stand on the tile.  We need that when propagating
+                // to the next tile, since that only passes through
+                // the location.  However, if we're explicitly looking
+                // for the location as a target for a tool usage, we
+                // care about getting adjacent to the tile, and aren't
+                // actually going to stand on it.  Therefore, ,
+                // subtract off any explict cost of standing on the
+                // tile itself.
+                let cost = self
+                    .movement
+                    .map
+                    .get(entry.tile)
+                    .and_then(|details| details.cost)
+                    .unwrap_or(0);
+                entry.dist -= cost;
+            }
+
             if self.finished.in_bounds(tile) {
                 break Some(entry);
             }
@@ -1671,7 +1764,7 @@ impl<'gs> Iterator for IterDijkstraGlobal<'gs> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            let entry = self.to_visit.pop_first()?;
+            let mut entry = self.to_visit.pop_first()?;
             let i_room = entry.room_index;
             let tile = entry.tile;
 
@@ -1769,6 +1862,27 @@ impl<'gs> Iterator for IterDijkstraGlobal<'gs> {
                     .for_each(|next_entry| {
                         self.to_visit.insert(next_entry);
                     });
+            }
+
+            if self.settings.movement_rules.include_border
+                && matches!(self.search_dir, SearchDirection::Forward)
+            {
+                // The tile's distance include the penalty required to
+                // stand on the tile.  We need that when propagating
+                // to the next tile, since that only passes through
+                // the location.  However, if we're explicitly looking
+                // for the location as a target for a tool usage, we
+                // care about getting adjacent to the tile, and aren't
+                // actually going to stand on it.  Therefore, ,
+                // subtract off any explict cost of standing on the
+                // tile itself.
+                let cost = per_room
+                    .local
+                    .map
+                    .get(entry.tile)
+                    .and_then(|details| details.cost)
+                    .unwrap_or(0);
+                entry.dist -= cost;
             }
 
             if per_room.finished.in_bounds(tile) {

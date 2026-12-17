@@ -821,3 +821,9 @@ impl From<ItemId> for Item {
         id.with_count(1)
     }
 }
+
+impl AsRef<str> for ItemId {
+    fn as_ref(&self) -> &str {
+        self.item_id.as_ref()
+    }
+}

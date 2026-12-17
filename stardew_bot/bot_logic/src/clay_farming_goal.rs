@@ -224,73 +224,7 @@ impl ClayFarmingGoal {
                 .chain([exit_tile])
                 .collect();
 
-            let distance_matrix: Vec<u64> = points
-                .iter()
-                .flat_map(|from| {
-                    let dist_map = pathfinding.scaled_distances(*from);
-                    points.iter().map(move |to| {
-                        dist_map
-                            .get_opt(*to)
-                            .cloned()
-                            .expect("All points should be reachable")
-                    })
-                })
-                .collect();
-            let n = points.len();
-            let get_dist =
-                |i: usize, j: usize| -> u64 { distance_matrix[j * n + i] };
-
-            let mut path: Vec<usize> = (0..n).rev().collect();
-            // Initial greedy path
-            for i in 1..(n - 1) {
-                let prev = path[i - 1];
-                let j = (i..(n - 1))
-                    .min_by_key(|j| get_dist(prev, path[*j]))
-                    .expect("At least one point exists");
-                path.swap(i, j);
-            }
-
-            for _ in 0..3 {
-                // Check pairs of edges, and see whether reversing the
-                // path between those edges would be beneficial.  (N^2
-                // for number of edges, typically 30-ish pieces of
-                // clay to pick up.)
-                //
-                // Technically, I'd then repeat the pairwise checks
-                // until converged, but I want an upper bound on the
-                // compute time, so I limit it to 3 passes.  In
-                // practice, it seems to finish after 1-2 passes
-                // anyways.
-                //
-                // This takes longer to plan than just walking toward
-                // the closest piece of clay, but only for the first
-                // frame of the bot.  Spending the extra 20-25 ms to
-                // plan the route does miss a few frames, but makes
-                // the overall collection be much consistently faster.
-                let mut made_swap = false;
-
-                for i in 1..(n - 2) {
-                    for j in (i + 1)..(n - 1) {
-                        // Before: A - B - (mid) - C - D
-                        // After: A - C - (mid reversed) - B - D
-
-                        let a = path[i - 1];
-                        let b = path[i];
-                        let c = path[j];
-                        let d = path[j + 1];
-                        let before = get_dist(a, b) + get_dist(c, d);
-                        let after = get_dist(a, c) + get_dist(b, d);
-                        if after < before {
-                            path[i..=j].reverse();
-                            made_swap = true;
-                        }
-                    }
-                }
-
-                if !made_swap {
-                    break;
-                }
-            }
+            let path = pathfinding.traveling_salesman(&points);
 
             // Having the player's location and the exit location in
             // the path makes the bookkeeping a lot easier.  However,
@@ -300,7 +234,11 @@ impl ClayFarmingGoal {
             // isn't necessary since whichever goal occurs next would
             // need to go to the exit anyways.
             self.cleanup_path = Some(
-                path[1..(n - 1)].into_iter().map(|i| points[*i]).collect(),
+                path[1..(points.len() - 1)]
+                    .into_iter()
+                    .rev()
+                    .map(|i| points[*i])
+                    .collect(),
             );
         }
 

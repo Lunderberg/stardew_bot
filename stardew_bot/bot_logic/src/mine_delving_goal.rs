@@ -7,12 +7,12 @@ use crate::{
     ActivateTile, CollectNearbyItems, CraftItemGoal, EquipGear, Error,
     GameAction, GameStateExt as _, InventoryGoal, ItemIterExt as _,
     KeyEventInterrupt, MaintainStaminaGoal, MoveAdjacentTo, MovementGoal,
-    OpportunisticForaging, UseItemOnTile,
+    Pathfinding, PauseForItemPickup, StepCountForLuck, UseItemOnTile,
     bot_logic::LogicStackItem,
-    predictors::{MineLevelPredictor, MineStonePredictor},
+    predictors::{MineBarrelPredictor, MineLevelPredictor, MineStonePredictor},
 };
 use game_state::{
-    GameState, ItemCategory, ItemId, Location, MineralKind, ObjectKind,
+    GameState, Item, ItemCategory, ItemId, Location, MineralKind, ObjectKind,
     StoneKind, TileMap, TimeDelta, Timestamp,
 };
 
@@ -43,6 +43,7 @@ struct SmeltingPlan {
     new_furnaces: usize,
     copper_bars: usize,
     iron_bars: usize,
+    gold_bars: usize,
     quartz: usize,
     fire_quartz: usize,
 }
@@ -50,39 +51,32 @@ struct SmeltingPlan {
 struct MineSingleLevel {
     mineshaft_level: i32,
     stop_time: Timestamp,
+    plan: Option<MineLevelPlan>,
+    /// The scale factor used to determine whether a detour is
+    /// worthwhile to pick up a resource.  The higher this is, the
+    /// longer a detour may be.
+    mining_dist: u64,
 }
 
-struct MineNearbyOre {
-    dist: f32,
+struct MineLevelPlan {
+    /// A stack of tiles that should be cleared.  Each tile can be
+    /// popped from the stack once the object on it has been
+    /// harvested.
+    steps: Vec<PlannedStep>,
 
-    /// The game tick on which the most recent bomb was used.  Tracked
-    /// to avoid placing multiple bombs at once.
-    most_recent_bomb: Option<i32>,
-
-    cache: Option<NearbyOreCache>,
+    /// The number of downward ladders when this plan was made.  Since
+    /// monsters can drop ladders separate from the planned location,
+    /// we need to replan whenever another ladder drops.
+    num_ladders_down: usize,
 }
 
-struct NearbyOreCache {
-    /// The number of objects present when this cache was created.
-    num_objects: usize,
-
-    /// The number of bombs present when this cache was created.
-    num_bombs: usize,
-
-    /// A lookup from tile to the (multiplier,offset) tuple for going
-    /// to collect from that tile.
-    desirable_rocks: HashMap<Vector<isize>, (f32, f32)>,
-
-    /// A lookup of items that should be collected for a bundle, but
-    /// which aren't already stored either in the player's inventory
-    /// or in a storage chest.
-    missing_items: HashSet<ItemId>,
-
-    /// Tiles that are both clear and reachable.  Used to determine
-    /// where bombs can be placed.
-    placeable: TileMap<bool>,
+#[derive(Debug, Clone, Copy)]
+enum PlannedStep {
+    Tile(Vector<isize>),
+    Enemy(Vector<f32>),
 }
 
+#[allow(unused)]
 struct WaitNearBomb;
 
 struct GoUpMineLadder {
@@ -122,7 +116,7 @@ const OFFSETS_ELEVATOR_TO_FURNACE: [Vector<isize>; 12] = [
 
 // How much copper ore/coal should be reserved for crafting
 // cherry bombs, rather than immediately smelted.
-const CRAFTABLE_CHERRY_BOMBS: usize = 3;
+const CRAFTABLE_CHERRY_BOMBS: usize = 0;
 
 impl SmeltingPlan {
     fn new(game_state: &GameState) -> Result<Self, Error> {
@@ -150,6 +144,7 @@ impl SmeltingPlan {
         let mut copper_bars = get_available(&ItemId::COPPER_BAR);
         let mut iron_ore = get_available(&ItemId::IRON_ORE);
         let mut iron_bars = get_available(&ItemId::IRON_BAR);
+        let mut gold_ore = get_available(&ItemId::GOLD_ORE);
         let mut stone = get_available(&ItemId::STONE);
         let mut coal = get_available(&ItemId::COAL);
         let mut quartz = get_available(&ItemId::QUARTZ);
@@ -198,6 +193,7 @@ impl SmeltingPlan {
             new_furnaces: 0,
             copper_bars: 0,
             iron_bars: 0,
+            gold_bars: 0,
             quartz: 0,
             fire_quartz: 0,
         };
@@ -236,11 +232,20 @@ impl SmeltingPlan {
                 required_refined_quartz -= quartz_to_smelt;
             }
 
+            let new_gold_bars =
+                limiting_factor([gold_ore / 5, coal, num_available_furnaces]);
             let new_iron_bars =
                 limiting_factor([iron_ore / 5, coal, num_available_furnaces]);
             let new_copper_bars =
                 limiting_factor([copper_ore / 5, coal, num_available_furnaces]);
             let new_furnaces = {
+                let for_gold = limiting_factor([
+                    copper_ore / 20,
+                    stone / 25,
+                    gold_ore / 5,
+                    coal,
+                    num_furnace_spaces,
+                ]);
                 let for_iron = limiting_factor([
                     copper_ore / 20,
                     stone / 25,
@@ -254,10 +259,15 @@ impl SmeltingPlan {
                     coal,
                     num_furnace_spaces,
                 ]);
-                for_iron.max(for_copper)
+                [for_gold, for_iron, for_copper].into_iter().max().unwrap()
             };
 
-            if new_iron_bars > 0
+            if new_gold_bars > 0 {
+                plan.gold_bars += new_gold_bars;
+                gold_ore -= 5 * new_gold_bars;
+                coal -= new_gold_bars;
+                num_available_furnaces -= new_gold_bars;
+            } else if new_iron_bars > 0
                 && (iron_bars <= copper_bars || new_copper_bars == 0)
             {
                 plan.iron_bars += new_iron_bars;
@@ -361,6 +371,7 @@ impl MineDelvingGoal {
             ))
             .with(ItemId::COPPER_ORE.with_count(plan.copper_bars * 5))
             .with(ItemId::IRON_ORE.with_count(plan.iron_bars * 5))
+            .with(ItemId::GOLD_ORE.with_count(plan.gold_bars * 5))
             .with(ItemId::QUARTZ.with_count(plan.quartz))
             .with(ItemId::FIRE_QUARTZ.with_count(plan.fire_quartz));
 
@@ -368,7 +379,8 @@ impl MineDelvingGoal {
             .chain(std::iter::repeat_n(ItemId::FIRE_QUARTZ, plan.fire_quartz))
             .chain(std::iter::repeat_n(ItemId::QUARTZ, plan.quartz))
             .chain(std::iter::repeat_n(ItemId::COPPER_ORE, plan.copper_bars))
-            .chain(std::iter::repeat_n(ItemId::IRON_ORE, plan.iron_bars));
+            .chain(std::iter::repeat_n(ItemId::IRON_ORE, plan.iron_bars))
+            .chain(std::iter::repeat_n(ItemId::GOLD_ORE, plan.gold_bars));
 
         let iter_existing_furnaces = loc
             .objects
@@ -465,6 +477,8 @@ impl MineDelvingGoal {
                     Some(MiningRegion::Gold)
                 } else if id == &ItemId::REFINED_QUARTZ {
                     Some(MiningRegion::Gold)
+                } else if id == &ItemId::FIRE_QUARTZ {
+                    Some(MiningRegion::Gold)
                 } else {
                     None
                 }
@@ -475,6 +489,7 @@ impl MineDelvingGoal {
         let copper_bar = get_count(&ItemId::COPPER_BAR);
         let iron_ore = get_count(&ItemId::IRON_ORE);
         let iron_bar = get_count(&ItemId::IRON_BAR);
+        let gold_ore = get_count(&ItemId::GOLD_ORE);
         let coal = get_count(&ItemId::COAL);
 
         // Reserve copper ore/coal for cherry bombs
@@ -484,22 +499,14 @@ impl MineDelvingGoal {
         let effective_copper_bars = copper_bar + copper_ore / 5;
         let effective_iron_bars = iron_bar + iron_ore / 5;
 
-        let enough_ore_to_smelt = copper_ore >= 5 || iron_ore >= 5;
+        let enough_ore_to_smelt = iron_ore >= 5 || gold_ore >= 5;
         let num_furnaces = game_state
             .get_room("Mine")?
             .objects
             .iter()
             .filter(|obj| matches!(obj.kind, ObjectKind::CraftingMachine(_)))
             .count();
-        let preferred_region = if let Some(region_for_bundle) =
-            opt_region_for_bundle
-            && effective_copper_bars >= 5
-        {
-            // If we have enough copper bars for a tool upgrade, and a
-            // bundle requires items from a region, collect items for
-            // the bundle.
-            region_for_bundle
-        } else if coal == 0 {
+        let preferred_region = if coal == 0 {
             MiningRegion::Iron
         } else if enough_ore_to_smelt
             && num_furnaces < OFFSETS_ELEVATOR_TO_FURNACE.len()
@@ -509,6 +516,13 @@ impl MineDelvingGoal {
             // have enough smelters.  Mine more copper to make more
             // smelters.
             MiningRegion::Copper
+        } else if let Some(region_for_bundle) = opt_region_for_bundle
+            && effective_copper_bars >= 5
+        {
+            // If we have enough copper bars for a tool upgrade, and a
+            // bundle requires items from a region, collect items for
+            // the bundle.
+            region_for_bundle
         } else if effective_copper_bars <= effective_iron_bars {
             // If there are more iron bars than copper bars, mine more
             // copper.
@@ -540,6 +554,8 @@ impl MineDelvingGoal {
             .with(ItemId::COPPER_BAR.clone().with_count(1000))
             .with(ItemId::IRON_ORE.clone().with_count(1000))
             .with(ItemId::IRON_BAR.clone().with_count(1000))
+            .with(ItemId::GOLD_ORE.clone().with_count(1000))
+            .with(ItemId::GOLD_BAR.clone().with_count(1000))
             .with(ItemId::GEODE.clone().with_count(1000))
             .with(ItemId::FROZEN_GEODE.clone().with_count(1000))
             .with(ItemId::MAGMA_GEODE.clone().with_count(1000))
@@ -607,6 +623,7 @@ impl MineDelvingGoal {
         let organization = OrganizeInventoryGoal::new(|item| {
             use super::SortedInventoryLocation as Loc;
             if item.as_weapon().is_some()
+                || item.as_chair().is_some()
                 || ItemId::PICKAXES.iter().any(|pickaxe| pickaxe == item)
             {
                 Loc::HotBarLeft
@@ -640,12 +657,6 @@ impl MineDelvingGoal {
             return Ok(BotGoalResult::Completed);
         }
 
-        if let Some(goals) =
-            KeyEventInterrupt::unlock_community_center(game_state)
-        {
-            return Ok(goals.into());
-        }
-
         // If there's anything to prepare before going down, do so.
         // The check for the `mine_elevator_menu` is to avoid an edge
         // case that occurs if the furnaces finish smelting at the
@@ -657,6 +668,12 @@ impl MineDelvingGoal {
             return Ok(prepare
                 .cancel_if(|game_state| game_state.player.room_name != "Mine")
                 .into());
+        }
+
+        if let Some(goals) =
+            KeyEventInterrupt::unlock_community_center(game_state)
+        {
+            return Ok(goals.into());
         }
 
         let elevator_depth = {
@@ -856,127 +873,163 @@ impl BotGoal for MineDelvingGoal {
         // reached iron, then we're here to get more copper ore.
         let prefer_mining_ore = mineshaft_level
             < 5 * (game_state.globals.lowest_mine_level_reached / 5);
-        let mining_dist = if prefer_mining_ore { 16.0 } else { 4.0 };
+        let mining_dist = if prefer_mining_ore { 8 } else { 4 };
 
         let room_name = current_room.name.clone();
         let goal = MineSingleLevel {
             mineshaft_level,
             stop_time: self.stop_time,
+            plan: None,
+            mining_dist,
         }
         .cancel_if(move |game_state| game_state.player.room_name != room_name)
-        .with_interrupt(MineNearbyOre::new().with_search_distance(mining_dist))
-        .with_interrupt(WaitNearBomb::new())
-        .with_interrupt(MaintainStaminaGoal::new())
         .with_interrupt(AttackNearbyEnemy::new())
-        .with_interrupt(OpportunisticForaging::new(5.0))
-        .with_interrupt(CollectNearbyItems::new())
+        .with_interrupt(StepCountForLuck::new())
         .prevent_interrupts();
         Ok(goal.into())
     }
 }
 
-impl BotGoal for MineSingleLevel {
-    fn description(&self) -> std::borrow::Cow<'static, str> {
-        format!("Mine through level {}", self.mineshaft_level).into()
+impl PlannedStep {
+    fn tile(&self) -> Vector<isize> {
+        match self {
+            PlannedStep::Tile(tile) => *tile,
+            PlannedStep::Enemy(pos) => pos.map(|i| i.round() as isize),
+        }
+    }
+}
+
+impl MineSingleLevel {
+    fn is_infested(&self, loc: &Location) -> bool {
+        let has_path_down = loc.objects.iter().any(|obj| {
+            matches!(
+                &obj.kind,
+                ObjectKind::MineLadderDown | ObjectKind::Stone(_)
+            )
+        });
+        !has_path_down
     }
 
-    fn apply(
-        &mut self,
-        game_state: &GameState,
-        _actions: &mut ActionCollector,
-    ) -> Result<BotGoalResult, Error> {
-        let current_room = game_state.current_room()?;
-        if current_room
-            .mineshaft_details
-            .as_ref()
-            .map(|details| details.mineshaft_level)
-            != Some(self.mineshaft_level)
+    fn should_go_up(&self, game_state: &GameState) -> Result<bool, Error> {
+        if self.mineshaft_level == 120 {
+            // Having reached the bottom, time to go back up.
+            return Ok(true);
+        }
+
+        if game_state.player.current_stamina <= 5.0 {
+            // Not enough food to restore stamina, go up.
+            return Ok(true);
+        }
+
+        if self.mineshaft_level / 5
+            < game_state.globals.lowest_mine_level_reached / 5
+            && self.mineshaft_level % 10 != 0
         {
-            return Ok(BotGoalResult::Completed);
+            // We are revisiting this level for ore.
+            // Therefore, go back up as soon as the
+            // MineNearbyOre interrupts are completed.
+            return Ok(true);
         }
 
-        let equip_gear = EquipGear::new();
-        if !equip_gear.is_completed(game_state) {
-            return Ok(equip_gear.into());
+        if game_state.globals.in_game_time >= self.stop_time {
+            return Ok(true);
         }
 
-        let clearable_tiles = game_state.collect_clearable_tiles()?;
+        let loc = game_state.current_room()?;
+
+        if self.mineshaft_level % 10 == 1 || self.mineshaft_level % 5 == 0 {
+            // This level can easily be returned to, since it either
+            // has an elevator on it, or is immediately after an empty
+            // treasure level.  So, let's check if it's worth going
+            // through this level at all.
+            let mut has_any_stone = false;
+            let predictor = MineStonePredictor::new(game_state)?;
+            let has_ladder = loc.objects.iter().any(|obj| match &obj.kind {
+                ObjectKind::MineLadderDown => true,
+                ObjectKind::Stone(_) => {
+                    has_any_stone = true;
+                    predictor.will_produce_ladder(obj.tile)
+                }
+                _ => false,
+            });
+            if !has_ladder && has_any_stone {
+                // There is no existing ladder, nor will any stone
+                // produce a ladder.  There's at least one stone on
+                // this level, so we know it isn't an infested floor.
+                // Therefore, let's just go back to the surface and
+                // re-roll the level for a better layout.
+                return Ok(true);
+            }
+        }
+
+        if self.mineshaft_level % 5 != 0 {
+            // This is the deepest we've gone, and this level
+            // doesn't have an elevator.  Therefore, keep
+            // going to the next elevator level.
+            return Ok(false);
+        }
+
         let player_tile = game_state.player.tile();
+        let dist_from_ladder = loc
+            .objects
+            .iter()
+            .filter(|obj| matches!(obj.kind, ObjectKind::MineLadderUp))
+            .map(|obj| obj.tile.chessboard_dist(player_tile))
+            .min()
+            .unwrap_or(100);
+        if dist_from_ladder > 3 {
+            // We may have picked up additional items on a level
+            // that has an elevator.  In that case, should keep
+            // going on the floor, even if the inventory state has
+            // changed.
+            return Ok(false);
+        }
 
-        let should_go_up = 'go_up: {
-            if self.mineshaft_level == 120 {
-                // Having reached the bottom, time to go back up.
-                break 'go_up true;
-            }
+        let num_empty_slots = game_state.player.inventory.num_empty_slots();
+        if num_empty_slots < 5 {
+            return Ok(true);
+        }
 
-            if game_state.player.current_stamina <= 5.0 {
-                // Not enough food to restore stamina, go up.
-                break 'go_up true;
-            }
+        let num_weapons = game_state
+            .player
+            .inventory
+            .iter_items()
+            .filter(|item| item.as_weapon().is_some())
+            .count();
+        if num_weapons > 1 {
+            return Ok(true);
+        }
 
-            if self.mineshaft_level / 5
-                < game_state.globals.lowest_mine_level_reached / 5
-                && self.mineshaft_level % 10 != 0
-            {
-                // We are revisiting this level for ore.
-                // Therefore, go back up as soon as the
-                // MineNearbyOre interrupts are completed.
-                break 'go_up true;
-            }
+        let smelting_plan = SmeltingPlan::new(game_state)?;
+        let can_smelt_bars =
+            smelting_plan.copper_bars > 0 || smelting_plan.iron_bars > 0;
+        if can_smelt_bars {
+            return Ok(true);
+        }
 
-            if game_state.globals.in_game_time >= self.stop_time {
-                break 'go_up true;
-            }
+        Ok(false)
+    }
 
-            if self.mineshaft_level % 5 != 0 {
-                // This is the deepest we've gone, and this level
-                // doesn't have an elevator.  Therefore, keep
-                // going to the next elevator level.
-                break 'go_up false;
-            }
-
-            let dist_from_ladder = current_room
-                .objects
-                .iter()
-                .filter(|obj| matches!(obj.kind, ObjectKind::MineLadderUp))
-                .map(|obj| obj.tile.chessboard_dist(player_tile))
-                .min()
-                .unwrap_or(100);
-            if dist_from_ladder > 3 {
-                // We may have picked up additional items on a level
-                // that has an elevator.  In that case, should keep
-                // going on the floor, even if the inventory state has
-                // changed.
-                break 'go_up false;
-            }
-
-            let num_empty_slots = game_state.player.inventory.num_empty_slots();
-            if num_empty_slots < 5 {
-                break 'go_up true;
-            }
-
-            let num_weapons = game_state
-                .player
-                .inventory
-                .iter_items()
-                .filter(|item| item.as_weapon().is_some())
-                .count();
-            if num_weapons > 1 {
-                break 'go_up true;
-            }
-
-            let smelting_plan = SmeltingPlan::new(game_state)?;
-            smelting_plan.copper_bars > 0 || smelting_plan.iron_bars > 0
-        };
-
-        let pathfinding = current_room
+    fn pathfinding<'a>(
+        &self,
+        game_state: &'a GameState,
+    ) -> Result<Pathfinding<'a>, Error> {
+        let loc = game_state.current_room()?;
+        let pathfinding = loc
             .pathfinding(&game_state.statics)
             .include_border(true)
             .mine_boulder_clearing_cost(10000)
             .stone_clearing_cost(3000)
             .breakable_clearing_cost(500);
+        Ok(pathfinding)
+    }
 
-        let distances = pathfinding.distances_forward(player_tile);
+    fn choose_target_tile(
+        &self,
+        game_state: &GameState,
+        distances: &TileMap<Option<u64>>,
+    ) -> Result<Vector<isize>, Error> {
+        let current_room = game_state.current_room()?;
 
         let opt_ladder_down = current_room
             .objects
@@ -986,12 +1039,15 @@ impl BotGoal for MineSingleLevel {
             .filter(|tile| distances.is_some(*tile))
             .min_by_key(|tile| distances[*tile].unwrap());
 
-        let has_stone = current_room
+        let opt_ladder_up = current_room
             .objects
             .iter()
-            .any(|obj| matches!(obj.kind, ObjectKind::Stone(_)));
+            .filter(|obj| matches!(obj.kind, ObjectKind::MineLadderUp))
+            .map(|obj| obj.tile)
+            .filter(|tile| distances.is_some(*tile))
+            .min_by_key(|tile| distances[*tile].unwrap());
 
-        let target_tile = if should_go_up {
+        let target_tile = if self.should_go_up(game_state)? {
             current_room
                 .objects
                 .iter()
@@ -1008,43 +1064,10 @@ impl BotGoal for MineSingleLevel {
                 .ok_or(Error::MineLadderNotFound)?
         } else if let Some(ladder_down) = opt_ladder_down {
             ladder_down
-        } else if !has_stone {
-            // Must be an infested floor, so walk toward an enemy.
-            // Once close enough, the `AttackNearbyEnemy` interrupt
-            // will take over.
-            let iter_monsters = || {
-                current_room
-                    .characters
-                    .iter()
-                    .filter(|character| character.is_monster())
-            };
-
-            let num_monsters = iter_monsters().count();
-            let game_tick = game_state.globals.game_tick;
-
-            let player_pos = game_state.player.center_pos();
-            let monster_pos = iter_monsters()
-                .map(|monster| monster.center_pos())
-                .min_by(|a, b| {
-                    let dist_a = player_pos.dist2(*a);
-                    let dist_b = player_pos.dist2(*b);
-                    dist_a.total_cmp(&dist_b)
-                })
-                .ok_or(Error::NoRemainingMonsterFound)?;
-            let goal =
-                MovementGoal::new(current_room.name.clone(), monster_pos)
-                    .cancel_if(move |game_state| {
-                        let current_num_monsters = game_state
-                            .current_room()
-                            .ok()
-                            .into_iter()
-                            .flat_map(|room| room.characters.iter())
-                            .filter(|character| character.is_monster())
-                            .count();
-                        current_num_monsters != num_monsters
-                            || game_tick + 60 < game_state.globals.game_tick
-                    });
-            return Ok(goal.into());
+        } else if self.is_infested(current_room)
+            && let Some(ladder_up) = opt_ladder_up
+        {
+            ladder_up + Vector::new(0, 1)
         } else {
             let predictor = MineStonePredictor::new(game_state)?;
 
@@ -1079,21 +1102,489 @@ impl BotGoal for MineSingleLevel {
                 ladder_stones
             };
 
-            pathfinding
-                .iter_dijkstra_forward(player_tile)
+            preferred_stones
+                .into_iter()
+                .filter_map(|tile| distances.get(tile).map(|dist| (tile, dist)))
+                .min_by_key(|(_, dist)| *dist)
                 .map(|(tile, _)| tile)
-                .find(|tile| preferred_stones.contains(tile))
                 .ok_or(Error::MineLadderNotFound)?
         };
 
-        let path = pathfinding
-            .forbid_diagonals()
-            .path_between(player_tile, target_tile)?;
+        Ok(target_tile)
+    }
 
-        let opt_blocked_tile_in_path = path
+    fn generate_plan(
+        &self,
+        game_state: &GameState,
+    ) -> Result<MineLevelPlan, Error> {
+        let loc = game_state.current_room()?;
+
+        let predictor = MineStonePredictor::new(game_state)?;
+        let mineshaft_level = loc
+            .mineshaft_details
+            .as_ref()
+            .map(|details| details.mineshaft_level)
+            .unwrap_or(0);
+
+        let player = &game_state.player;
+        let opt_weapon = best_weapon(player.inventory.iter_items());
+
+        let inventory = &player.inventory;
+
+        let barrel_predictor = MineBarrelPredictor::new(game_state);
+        let iter_tiles = loc.objects.iter().filter_map(|obj| {
+            let dist = match &obj.kind {
+                ObjectKind::Stone(stone) => {
+                    let prediction = predictor.drop_from_stone(obj.tile, stone);
+                    if prediction.omnigeode {
+                        2000
+                    } else if prediction.geode {
+                        1500
+                    } else if prediction.gem {
+                        match stone {
+                            StoneKind::Diamond => 4000,
+                            _ => 2000,
+                        }
+                    } else if prediction.coal {
+                        1500
+                    } else if prediction.ore {
+                        1000
+                    } else {
+                        return None;
+                    }
+                }
+                ObjectKind::MineCartCoal => 3000,
+
+                ObjectKind::MineBarrel if let Some(weapon) = opt_weapon => {
+                    let club_level = |id: &ItemId| match id.as_ref() {
+                        "(W)24" => 1,
+                        "(W)26" => 2,
+                        "(W)27" => 3,
+                        "(W)46" => 4,
+                        "(W)28" => 5,
+                        _ => 0,
+                    };
+                    let ring_level = |opt_item: Option<&Item>| match opt_item
+                        .map(|item| item.id.as_ref())
+                    {
+                        Some("(O)518") => 1,
+                        Some("(O)519") => 2,
+                        Some("(O)888") => 2,
+                        Some("(O)527") => 3,
+                        _ => 0,
+                    };
+
+                    let prediction =
+                        barrel_predictor.predict(mineshaft_level, obj.tile);
+
+                    if prediction.is_empty() {
+                        return None;
+                    } else if prediction.iter().any(|item| {
+                        club_level(&item.id) > club_level(&weapon.id)
+                            || ring_level(Some(&item))
+                                > ring_level(
+                                    player.equipment.left_ring.as_ref(),
+                                )
+                            || ring_level(Some(&item))
+                                > ring_level(
+                                    player.equipment.right_ring.as_ref(),
+                                )
+                    }) {
+                        100000
+                    } else {
+                        500
+                    }
+                }
+
+                ObjectKind::Chest(_) => 4000,
+                ObjectKind::Mineral(mineral)
+                    if {
+                        let id = match mineral {
+                            MineralKind::Quartz => &ItemId::QUARTZ,
+                            MineralKind::EarthCrystal => &ItemId::EARTH_CRYSTAL,
+                            MineralKind::FrozenTear => &ItemId::FROZEN_TEAR,
+                            MineralKind::FireQuartz => &ItemId::FIRE_QUARTZ,
+                            MineralKind::Other { id, .. } => id,
+                        };
+                        inventory.can_add(id)
+                    } =>
+                {
+                    1000
+                }
+
+                other if other.is_forage() => 1000,
+
+                _ => {
+                    return None;
+                }
+            };
+
+            Some((obj.tile, (dist * self.mining_dist, None)))
+        });
+
+        // If we're on a normal floor and an enemy has an item that
+        // will be needed for a bundle, may be useful to get it.
+        // Otherwise, if we're on an infested floor, we need to kill
+        // all enemies regardless, so there's no point in colleting
+        // the list of items we'd want.
+        let opt_missing_items: Option<HashSet<ItemId>> = (!self
+            .is_infested(loc))
+        .then(|| -> Result<HashSet<ItemId>, Error> {
+            let stored_items = game_state
+                .player
+                .inventory
+                .iter_items()
+                .chain(game_state.iter_stored_items("Farm")?)
+                .chain(game_state.iter_stored_items("Mine")?)
+                .item_counts();
+
+            Ok(game_state
+                .iter_reserved_items()?
+                .filter(|(_, num_required)| *num_required < 50)
+                .filter(|(id, num_required)| {
+                    let num_stored = stored_items.get(id).unwrap_or(&0);
+                    num_stored < num_required
+                })
+                .map(|(id, _)| id.clone())
+                .collect())
+        })
+        .transpose()?;
+
+        let iter_monsters = loc.characters.iter().filter_map(|character| {
+            let dist = if let Some(missing_items) = &opt_missing_items {
+                if character.name == "Ghost" {
+                    return None;
+                } else if character
+                    .item_drops
+                    .iter()
+                    .any(|drop| missing_items.contains(drop))
+                {
+                    4000
+                } else if character
+                    .item_drops
+                    .iter()
+                    .any(|drop| drop == &ItemId::COAL)
+                {
+                    1000
+                } else {
+                    return None;
+                }
+            } else {
+                100000
+            };
+            Some((
+                character.tile(),
+                (dist * self.mining_dist, Some(character.center_pos())),
+            ))
+        });
+
+        let mut desirable_rocks: HashMap<
+            Vector<isize>,
+            (u64, Option<Vector<f32>>),
+        > = std::iter::empty()
+            .chain(iter_tiles)
+            .chain(iter_monsters)
+            .collect();
+
+        let player_tile = game_state.player.tile();
+        let pathfinding = self.pathfinding(game_state)?;
+        let distances = pathfinding.distances_forward(player_tile);
+        let target_tile = self.choose_target_tile(game_state, &distances)?;
+
+        let mut path = vec![
+            PlannedStep::Tile(target_tile),
+            PlannedStep::Tile(player_tile),
+        ];
+
+        loop {
+            let mut full_path = Vec::<Vector<isize>>::new();
+            let mut path_distances = Vec::<usize>::new();
+            for (a, b) in path.iter().tuple_windows() {
+                if let Ok(segment) =
+                    pathfinding.path_between(a.tile(), b.tile())
+                {
+                    path_distances.push(segment.len());
+                    full_path.extend(segment);
+                } else {
+                    path_distances.push(0);
+                }
+            }
+            let distance_from_path = pathfinding.scaled_distances(full_path);
+
+            let mut clusters = HashMap::<Vector<isize>, u64>::new();
+
+            let opt_next_tile = desirable_rocks
+                .iter()
+                .map(|(&tile, &(max_dist, _))| {
+                    if let Some(&max_cluster_dist) = clusters.get(&tile) {
+                        return (tile, max_cluster_dist);
+                    }
+
+                    let mut seen = HashSet::<Vector<isize>>::new();
+                    seen.insert(tile);
+                    let mut to_visit = vec![tile];
+                    let mut sum = max_dist;
+
+                    while let Some(visiting) = to_visit.pop() {
+                        visiting
+                            .iter_adjacent()
+                            .filter_map(|adj| {
+                                desirable_rocks
+                                    .get(&adj)
+                                    .map(|adj_max_dist| (adj, adj_max_dist))
+                            })
+                            .filter(|(adj, _)| seen.insert(*adj))
+                            .for_each(|(adj, (adj_max_dist, _))| {
+                                to_visit.push(adj);
+                                sum += adj_max_dist;
+                            });
+                    }
+                    for cluster_tile in seen {
+                        clusters.insert(cluster_tile, sum);
+                    }
+                    (tile, sum)
+                })
+                .filter_map(|(tile, max_dist)| {
+                    distance_from_path
+                        .get_opt(tile)
+                        .map(|&dist| (tile, dist, max_dist))
+                })
+                .filter(|(_, dist, max_dist)| dist <= max_dist)
+                .max_by_key(|(tile, dist, max_dist)| {
+                    (max_dist - dist, tile.right, tile.down)
+                })
+                .map(|(tile, _, _)| tile);
+
+            let next_step = if let Some(next_tile) = opt_next_tile {
+                let (_, opt_monster_pos) = desirable_rocks
+                    .remove(&next_tile)
+                    .expect("`opt_next_tile` selected from `desirable_rocks`");
+                if let Some(pos) = opt_monster_pos {
+                    PlannedStep::Enemy(pos)
+                } else {
+                    PlannedStep::Tile(next_tile)
+                }
+            } else {
+                break;
+            };
+
+            let distances_from_next =
+                pathfinding.scaled_distances(next_step.tile());
+            let Some(i_insert) = path
+                .iter()
+                .enumerate()
+                .tuple_windows()
+                .filter_map(|((_, a), (i, b))| {
+                    let path_dist = path_distances[i - 1];
+                    let dist_a = distances_from_next.get_opt(a.tile())?;
+                    let dist_b = distances_from_next.get_opt(b.tile())?;
+                    Some((i, (path_dist * 1000) as u64, dist_a + dist_b))
+                })
+                .min_by_key(|(_, dist_old, dist_new)| *dist_new - *dist_old)
+                .map(|(i, _, _)| i)
+            else {
+                break;
+            };
+
+            path.insert(i_insert, next_step);
+        }
+
+        if path.len() > 2 {
+            // Optimize the path away from the initial greedy path.
+            let tsp = pathfinding.traveling_salesman(
+                path.iter()
+                    .map(|step| step.tile())
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+            );
+            path = tsp.into_iter().map(|i| path[i]).collect();
+
+            // Check if there's a different exit tile we want to use.
+            let distances_from_path = pathfinding.distances_forward(
+                path.iter()
+                    .skip(1)
+                    .tuple_windows()
+                    .flat_map(|(a, b)| {
+                        pathfinding
+                            .path_between(a.tile(), b.tile())
+                            .into_iter()
+                            .flatten()
+                    })
+                    .collect::<Vec<_>>(),
+            );
+
+            let new_target_tile =
+                self.choose_target_tile(game_state, &distances_from_path)?;
+            if target_tile != new_target_tile {
+                path[0] = PlannedStep::Tile(new_target_tile);
+
+                // Optimize the path away from the initial greedy path.
+                let tsp = pathfinding.traveling_salesman(
+                    path.iter()
+                        .map(|step| step.tile())
+                        .collect::<Vec<_>>()
+                        .as_slice(),
+                );
+                path = tsp.into_iter().map(|i| path[i]).collect();
+            }
+        }
+
+        // We kept the player's position around to make the
+        // bookkeeping easier, but we don't need to interact with it.
+        // After popping it from the path, what remains are the tiles
+        // we'll need to interact with.
+        path.pop();
+
+        let num_ladders_down = loc
+            .objects
+            .iter()
+            .filter(|obj| matches!(obj.kind, ObjectKind::MineLadderDown))
+            .count();
+
+        Ok(MineLevelPlan {
+            steps: path,
+            num_ladders_down,
+        })
+    }
+
+    fn next_planned_step(
+        &mut self,
+        game_state: &GameState,
+    ) -> Result<PlannedStep, Error> {
+        let loc = game_state.current_room()?;
+
+        let new_ladder_appeared = self
+            .plan
+            .as_ref()
+            .map(|plan| {
+                let num_ladders = loc
+                    .objects
+                    .iter()
+                    .filter(|obj| {
+                        matches!(obj.kind, ObjectKind::MineLadderDown)
+                    })
+                    .count();
+                plan.num_ladders_down != num_ladders
+            })
+            .unwrap_or(false);
+        if new_ladder_appeared {
+            self.plan.take();
+        }
+
+        if let Some(plan) = &mut self.plan {
+            while let Some(next) = plan.steps.last_mut() {
+                let is_present = match next {
+                    PlannedStep::Tile(tile) => loc.objects.iter().any(|obj| {
+                        obj.tile == *tile
+                            && match &obj.kind {
+                                ObjectKind::Stone(_)
+                                | ObjectKind::Mineral(_)
+                                | ObjectKind::Chest(_)
+                                | ObjectKind::MineLadderUp
+                                | ObjectKind::MineLadderDown
+                                | ObjectKind::MineHoleDown
+                                | ObjectKind::MineElevator
+                                | ObjectKind::MineCartCoal
+                                | ObjectKind::MineBarrel => true,
+                                other => other.is_forage(),
+                            }
+                    }),
+                    PlannedStep::Enemy(pos) => {
+                        let opt_closest = loc
+                            .characters
+                            .iter()
+                            .map(|character| character.center_pos())
+                            .min_by(|a, b| {
+                                let a_dist = pos.dist2(*a);
+                                let b_dist = pos.dist2(*b);
+                                a_dist.total_cmp(&b_dist)
+                            });
+                        if let Some(closest) = opt_closest {
+                            let is_close = pos.dist(closest) < 0.5;
+                            if is_close {
+                                // Update location of the monster
+                                *pos = closest;
+                            }
+                            is_close
+                        } else {
+                            false
+                        }
+                    }
+                };
+
+                if is_present {
+                    break;
+                } else {
+                    plan.steps.pop();
+                }
+            }
+        }
+
+        let needs_replan = self
+            .plan
+            .as_ref()
+            .map(|plan| plan.steps.is_empty())
+            .unwrap_or(true);
+        if needs_replan {
+            self.plan = Some(self.generate_plan(game_state)?);
+        }
+        let plan = self.plan.as_mut().expect("Just populated plan");
+
+        let tile = plan
+            .steps
+            .last()
+            .cloned()
+            .expect("Plan should be repopulated with at least one target");
+        Ok(tile)
+    }
+}
+
+impl BotGoal for MineSingleLevel {
+    fn description(&self) -> std::borrow::Cow<'static, str> {
+        format!("Mine through level {}", self.mineshaft_level).into()
+    }
+
+    fn apply(
+        &mut self,
+        game_state: &GameState,
+        _actions: &mut ActionCollector,
+    ) -> Result<BotGoalResult, Error> {
+        let current_room = game_state.current_room()?;
+        if current_room
+            .mineshaft_details
+            .as_ref()
+            .map(|details| details.mineshaft_level)
+            != Some(self.mineshaft_level)
+        {
+            return Ok(BotGoalResult::Completed);
+        }
+
+        let equip_gear = EquipGear::new();
+        if !equip_gear.is_completed(game_state) {
+            return Ok(equip_gear.into());
+        }
+
+        let goal = MaintainStaminaGoal::new();
+        if !goal.is_completed(game_state)? {
+            return Ok(goal.into());
+        }
+
+        let player_tile = game_state.player.tile();
+
+        let next_step = self.next_planned_step(game_state)?;
+        let target_tile = next_step.tile();
+
+        let clearable_tiles = game_state.collect_clearable_tiles()?;
+
+        // If path to target tile requires breaking a rock along the
+        // way, treat that rock as the next target tile.
+        let target_tile = self
+            .pathfinding(game_state)?
+            .forbid_diagonals()
+            .path_between(player_tile, target_tile)?
             .into_iter()
-            .find(|tile| clearable_tiles.contains_key(tile));
-        let target_tile = opt_blocked_tile_in_path.unwrap_or(target_tile);
+            .find(|tile| clearable_tiles.contains_key(tile))
+            .unwrap_or(target_tile);
 
         let opt_tool = clearable_tiles
             .get(&target_tile)
@@ -1151,12 +1642,24 @@ impl BotGoal for MineSingleLevel {
             .find(|obj| matches!(obj.kind, ObjectKind::MineElevator))
             .map(|obj| obj.tile);
 
+        let would_leave_floor = current_room.objects.iter().any(|obj| {
+            obj.tile == target_tile
+                && matches!(
+                    obj.kind,
+                    ObjectKind::MineLadderUp
+                        | ObjectKind::MineLadderDown
+                        | ObjectKind::MineElevator
+                )
+        });
+        let pause_pickup = PauseForItemPickup::new();
+
         if player_tile.chessboard_dist(target_tile) > 1 {
             Ok(MoveAdjacentTo::new(
                 game_state.player.room_name.clone(),
                 target_tile.into(),
             )
             .cancel_if(cancellation)
+            .with_interrupt(CollectNearbyItems::new())
             .into())
         } else if let Some(tool) = opt_tool {
             let room_name = game_state.player.room_name.clone();
@@ -1166,6 +1669,8 @@ impl BotGoal for MineSingleLevel {
                 target_tile,
             );
             Ok(goal.cancel_if(cancellation).into())
+        } else if would_leave_floor && !pause_pickup.is_completed(game_state)? {
+            Ok(pause_pickup.into())
         } else if opt_ladder_up == Some(target_tile) {
             Ok(GoUpMineLadder::new(self.mineshaft_level, target_tile).into())
         } else if opt_elevator == Some(target_tile) {
@@ -1178,418 +1683,58 @@ impl BotGoal for MineSingleLevel {
     }
 }
 
-impl MineNearbyOre {
-    pub fn new() -> Self {
-        Self {
-            dist: 4.0,
-            cache: None,
-            most_recent_bomb: None,
-        }
+#[allow(unused)]
+fn cherry_bomb_placement<Pred>(
+    game_state: &GameState,
+    seed_tile: Vector<isize>,
+    mut should_bomb: Pred,
+) -> Result<Option<Vector<isize>>, Error>
+where
+    Pred: FnMut(Vector<isize>) -> bool,
+{
+    let craft_cherry_bomb = CraftItemGoal::new(ItemId::CHERRY_BOMB);
+    if !craft_cherry_bomb.is_completable(game_state) {
+        return Ok(None);
     }
 
-    pub fn with_search_distance(self, dist: f32) -> Self {
-        Self { dist, ..self }
+    let loc = game_state.current_room()?;
+
+    let is_shallow = loc
+        .mineshaft_details
+        .as_ref()
+        .map(|mineshaft| mineshaft.mineshaft_level < 40)
+        .unwrap_or(true);
+    if is_shallow {
+        return Ok(None);
     }
 
-    fn generate_cache(game_state: &GameState) -> Result<NearbyOreCache, Error> {
-        let loc = game_state.current_room()?;
-        let mineshaft_details = loc
-            .mineshaft_details
-            .as_ref()
-            .ok_or_else(|| Error::MineNearbyOreUsedOutsideOfMines)?;
-        let level = mineshaft_details.mineshaft_level;
+    let placeable = {
+        let pathfinding = loc.pathfinding(&game_state.statics);
+        let clear = pathfinding.clear();
+        let reachable = pathfinding.reachable(game_state.player.tile());
+        clear.imap(|tile, &is_clear| is_clear && reachable.is_set(tile))
+    };
 
-        let level_kind = (level / 40 + 1) as f32;
-        let stone_clearing_cost = 3.0 * level_kind;
-
-        let has_weapon = game_state
-            .player
-            .inventory
-            .iter_items()
-            .any(|item| item.as_weapon().is_some());
-
-        let has_empty_slot = game_state.player.inventory.has_empty_slot();
-        let inventory: HashSet<_> = game_state
-            .player
-            .inventory
-            .iter_items()
-            .map(|item| &item.id)
-            .collect();
-
-        let predictor = MineStonePredictor::new(game_state)?;
-        let mut desirable_rocks: HashMap<Vector<isize>, (f32, f32)> = loc
-            .objects
-            .iter()
-            .filter_map(|obj| {
-                let dist_multiplier = match &obj.kind {
-                    ObjectKind::Stone(stone) => {
-                        let prediction =
-                            predictor.drop_from_stone(obj.tile, stone);
-                        let multiplier = if prediction.omnigeode {
-                            2.0
-                        } else if prediction.geode {
-                            1.5
-                        } else if prediction.gem {
-                            match stone {
-                                StoneKind::Diamond => 4.0,
-                                _ => 2.0,
-                            }
-                        } else if prediction.coal {
-                            1.5
-                        } else if prediction.ore {
-                            1.0
-                        } else {
-                            return None;
-                        };
-
-                        (multiplier / level_kind, -stone_clearing_cost)
-                    }
-                    ObjectKind::MineCartCoal => (3.0, 0.0),
-
-                    ObjectKind::MineBarrel if has_weapon => (0.5, 0.0),
-
-                    ObjectKind::Chest(_) => (4.0, 0.0),
-                    ObjectKind::Mineral(mineral)
-                        if has_empty_slot || {
-                            let id = match mineral {
-                                MineralKind::Quartz => &ItemId::QUARTZ,
-                                MineralKind::EarthCrystal => {
-                                    &ItemId::EARTH_CRYSTAL
-                                }
-                                MineralKind::FrozenTear => &ItemId::FROZEN_TEAR,
-                                MineralKind::FireQuartz => &ItemId::FIRE_QUARTZ,
-                                MineralKind::Other { id, .. } => id,
-                            };
-                            inventory.contains(id)
-                        } =>
-                    {
-                        (1.0, 0.0)
-                    }
-
-                    other if other.is_forage() => (1.0, 0.0),
-
-                    _ => {
-                        return None;
-                    }
-                };
-                Some((obj.tile, dist_multiplier))
-            })
-            .filter(|(tile, _)| {
-                // There's generally only zero or one bombs on the
-                // map, so iterate over the bombs rather than making a
-                // lookup table.
-                loc.bombs.iter().all(|bomb| {
-                    let dist2 = bomb.tile().dist2(*tile);
-                    dist2 > bomb.dist2()
-                })
-            })
-            .collect();
-
-        let mut to_group: HashSet<Vector<isize>> =
-            desirable_rocks.keys().copied().collect();
-        while !to_group.is_empty() {
-            let seed = to_group.iter().next().cloned().unwrap();
-            to_group.remove(&seed);
-
-            let mut current_group = vec![seed];
-            let mut to_visit = vec![seed];
-            while let Some(visiting) = to_visit.pop() {
-                for adj in visiting.iter_nearby() {
-                    if to_group.contains(&adj) {
-                        to_group.remove(&adj);
-                        to_visit.push(adj);
-                        current_group.push(adj);
-                    }
-                }
-            }
-
-            if current_group.len() > 1 {
-                let total = current_group
-                    .iter()
-                    .map(|tile| desirable_rocks[tile])
-                    .fold(
-                        (0.0f32, 0.0f32),
-                        |(sum_mult, sum_offset), (mult, offset)| {
-                            (sum_mult + mult, sum_offset + offset)
-                        },
-                    );
-                current_group.into_iter().for_each(|tile| {
-                    *desirable_rocks.get_mut(&tile).unwrap() = total;
-                });
-            }
-        }
-
-        let placeable = {
-            let pathfinding = loc.pathfinding(&game_state.statics);
-            let clear = pathfinding.clear();
-            let reachable = pathfinding.reachable(game_state.player.tile());
-            clear.imap(|tile, &is_clear| is_clear && reachable.is_set(tile))
-        };
-
-        let missing_items = {
-            let stored_items = game_state
-                .player
-                .inventory
-                .iter_items()
-                .chain(game_state.iter_stored_items("Farm")?)
-                .chain(game_state.iter_stored_items("Mine")?)
-                .item_counts();
-
-            game_state
-                .iter_reserved_items()?
-                .filter(|(_, num_required)| *num_required < 50)
-                .filter(|(id, num_required)| {
-                    let num_stored = stored_items.get(id).unwrap_or(&0);
-                    num_stored < num_required
-                })
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-
-        Ok(NearbyOreCache {
-            num_objects: loc.objects.len(),
-            num_bombs: loc.bombs.len(),
-            desirable_rocks,
-            placeable,
-            missing_items,
+    const CHERRY_BOMB_DIST2: isize = 12;
+    let opt_bomb_tile = seed_tile
+        .iter_dist2(CHERRY_BOMB_DIST2)
+        .filter(|&bomb_tile| placeable.is_set(bomb_tile))
+        .map(|bomb_tile| {
+            let num_bombed = bomb_tile
+                .iter_dist2(CHERRY_BOMB_DIST2)
+                .filter(|&bombed_tile| should_bomb(bombed_tile))
+                .count();
+            (bomb_tile, num_bombed)
         })
-    }
+        .max_by_key(|(_, num_bombed)| *num_bombed)
+        .filter(|(_, num_bombed)| *num_bombed >= 5)
+        .map(|(bomb_tile, _)| bomb_tile);
 
-    fn update_cache(&mut self, game_state: &GameState) -> Result<(), Error> {
-        let is_up_to_date = self
-            .cache
-            .as_ref()
-            .map(|cache| -> Result<_, Error> {
-                let loc = game_state.current_room()?;
-                let up_to_date = cache.num_objects == loc.objects.len()
-                    && cache.num_bombs == loc.bombs.len();
-
-                Ok(up_to_date)
-            })
-            .unwrap_or(Ok(false))?;
-
-        if !is_up_to_date {
-            self.cache = Some(Self::generate_cache(game_state)?);
-        }
-        Ok(())
-    }
-}
-
-impl BotInterrupt for MineNearbyOre {
-    fn description(&self) -> std::borrow::Cow<'_, str> {
-        "Mine nearby ore".into()
-    }
-
-    fn check(
-        &mut self,
-        game_state: &GameState,
-    ) -> Result<Option<LogicStack>, Error> {
-        let loc = game_state.current_room()?;
-        let Some(level) = loc
-            .mineshaft_details
-            .as_ref()
-            .map(|mineshaft| mineshaft.mineshaft_level)
-        else {
-            return Ok(None);
-        };
-
-        self.update_cache(game_state)?;
-        let NearbyOreCache {
-            desirable_rocks,
-            missing_items,
-            placeable,
-            ..
-        } = self.cache.as_ref().expect("Populated by self.update_cache");
-
-        if desirable_rocks.is_empty() {
-            return Ok(None);
-        }
-
-        let level_kind = (level / 40 + 1) as f32;
-
-        let player_tile = game_state.player.tile();
-        let stone_clearing_cost = 3.0 * level_kind;
-        let pathfinding = loc
-            .pathfinding(&game_state.statics)
-            .breakable_clearing_cost(200)
-            .stone_clearing_cost((1000.0 * stone_clearing_cost) as u64)
-            .include_border(true);
-        let distances = pathfinding.distances_forward(player_tile);
-
-        enum TargetKind {
-            Object,
-            Enemy,
-        }
-
-        let iter_nearby_objects =
-            desirable_rocks.iter().filter_map(
-                |(tile, (multiplier, offset))| {
-                    let dist = *distances.get_opt(*tile)?;
-                    ((dist as f32) + offset < self.dist * multiplier)
-                        .then_some((*tile, TargetKind::Object, dist))
-                },
-            );
-
-        let iter_nearby_enemies = loc
-            .characters
-            .iter()
-            .filter(|character| {
-                character.name != "Ghost"
-                    && character.item_drops.iter().any(|drop| {
-                        missing_items.contains(drop) || drop == &ItemId::COAL
-                    })
-            })
-            .map(|character| character.tile())
-            .filter_map(|tile| {
-                let dist = *distances.get_opt(tile)?;
-                let multiplier = 2.0;
-                ((dist as f32) < self.dist * multiplier).then_some((
-                    tile,
-                    TargetKind::Enemy,
-                    dist,
-                ))
-            });
-
-        let opt_target_tile = iter_nearby_objects
-            .chain(iter_nearby_enemies)
-            .min_by_key(|(tile, _, dist)| (*dist, tile.right, tile.down))
-            .map(|(tile, kind, _)| (tile, kind));
-
-        let Some((target_tile, target_kind)) = opt_target_tile else {
-            return Ok(None);
-        };
-
-        let clearable_tiles = game_state.collect_clearable_tiles()?;
-
-        let opt_blocked_tile_in_path = || -> Result<_, Error> {
-            Ok(pathfinding
-                .forbid_diagonals()
-                .path_between(player_tile, target_tile)?
-                .into_iter()
-                .find(|tile| clearable_tiles.contains_key(tile)))
-        };
-
-        let craft_cherry_bomb = CraftItemGoal::new(ItemId::CHERRY_BOMB);
-        let opt_bomb_tile = || {
-            const CHERRY_BOMB_DIST2: isize = 12;
-            Some(target_tile)
-                .into_iter()
-                .filter(|_| craft_cherry_bomb.is_completable(game_state))
-                .filter(|_| level_kind > 1.0)
-                .flat_map(|tile| tile.iter_dist2(CHERRY_BOMB_DIST2))
-                .filter(|&bomb_tile| placeable.is_set(bomb_tile))
-                .map(|bomb_tile| {
-                    let num_bombed = bomb_tile
-                        .iter_dist2(CHERRY_BOMB_DIST2)
-                        .filter(|bombed_tile| {
-                            desirable_rocks.contains_key(bombed_tile)
-                        })
-                        .count();
-                    (bomb_tile, num_bombed)
-                })
-                .max_by_key(|(_, num_bombed)| *num_bombed)
-                .filter(|(_, num_bombed)| *num_bombed >= 5)
-                .map(|(bomb_tile, _)| bomb_tile)
-        };
-        let (target_tile, target_kind, opt_item): (
-            Vector<isize>,
-            TargetKind,
-            Option<ItemId>,
-        ) = if let Some(blocked) = opt_blocked_tile_in_path()? {
-            (blocked, TargetKind::Object, None)
-        } else if let Some(bomb_tile) = opt_bomb_tile() {
-            (bomb_tile, TargetKind::Object, Some(ItemId::CHERRY_BOMB))
-        } else {
-            (target_tile, target_kind, None)
-        };
-
-        let opt_item = opt_item.or_else(|| {
-            clearable_tiles.get(&target_tile).cloned().unwrap_or(None)
-        });
-
-        if opt_item == Some(ItemId::CHERRY_BOMB) {
-            // If using a cherry-bomb, prefer to move to the target
-            // location prior to crafting.  That way, we avoid
-            // crafting bombs that aren't going to be used
-            // immediately.
-            let movement = MovementGoal::new(
-                game_state.player.room_name.clone(),
-                target_tile.into(),
-            );
-            if !movement.is_completed(game_state) {
-                return Ok(Some(movement.into()));
-            }
-
-            if !craft_cherry_bomb.is_completed(game_state) {
-                // Avoid crafting another bomb immediately after
-                // placing one down.  If it looks like a good idea,
-                // it's more likely that we're in an inconsistent
-                // state, where the bomb is no longer in the player's
-                // inventory, but isn't yet added to the location's
-                // temporary sprites.
-                let used_bomb_recently = self
-                    .most_recent_bomb
-                    .map(|prev_tick| {
-                        prev_tick + 15 < game_state.globals.game_tick
-                    })
-                    .unwrap_or(false);
-
-                let opt_craft =
-                    (!used_bomb_recently).then(|| craft_cherry_bomb.into());
-
-                return Ok(opt_craft);
-            }
-
-            self.most_recent_bomb = Some(game_state.globals.game_tick);
-        }
-
-        let goal: LogicStack = if matches!(target_kind, TargetKind::Enemy) {
-            let movement = MovementGoal::new(
-                game_state.player.room_name.clone(),
-                target_tile.into(),
-            );
-            if movement.is_completed(game_state) {
-                return Ok(None);
-            }
-
-            let num_enemies = loc.characters.len();
-            let current_tick = game_state.globals.game_tick;
-            let cancellation = move |game_state: &GameState| -> bool {
-                current_tick + 30 < game_state.globals.game_tick
-                    || game_state
-                        .current_room()
-                        .map(|room| num_enemies != room.characters.len())
-                        .unwrap_or(false)
-            };
-            LogicStack::new().then(movement).cancel_if(cancellation)
-        } else if let Some(item) = opt_item {
-            let item = if item.item_id.starts_with("(W)") {
-                let opt_weapon =
-                    best_weapon(game_state.player.inventory.iter_items());
-                if let Some(weapon) = opt_weapon {
-                    weapon.id.clone()
-                } else {
-                    return Ok(None);
-                }
-            } else {
-                item.clone()
-            };
-            UseItemOnTile::new(
-                item,
-                game_state.player.room_name.clone(),
-                target_tile,
-            )
-            .into()
-        } else {
-            ActivateTile::new(game_state.player.room_name.clone(), target_tile)
-                .into()
-        };
-
-        Ok(Some(goal))
-    }
+    Ok(opt_bomb_tile)
 }
 
 impl WaitNearBomb {
+    #[allow(unused)]
     pub fn new() -> Self {
         Self
     }
