@@ -256,9 +256,24 @@ impl BotGoal for FishingGoal {
                         })
                         .unwrap_or(ItemId::CATFISH.with_count(0)),
                 )
-                .with_exactly(
-                    ItemId::HOE.with_count(plan_for_bait_maker as usize),
-                );
+                .with_exactly(if plan_for_bait_maker {
+                    // Grab either the pickaxe or the axe so that
+                    // the bait maker can be relocated.  Avoid
+                    // using the hoe, since that can't pick up a
+                    // machine that is on top of hoe dirt.
+                    game_state
+                        .iter_accessible_items()?
+                        .map(|item| &item.id)
+                        .find(|&id| {
+                            ItemId::AXES
+                                .iter()
+                                .chain(&ItemId::PICKAXES)
+                                .any(|axe| id == axe)
+                        })
+                        .cloned()
+                } else {
+                    None
+                });
         }
 
         if !preparation.is_completed(game_state)? {
