@@ -93,6 +93,7 @@ impl BotInterrupt for KeyEventInterrupt {
         if check_flag("wizardJunimoNote")
             && !check_flag("canReadJunimoText")
             && game_state.player.room_name != "WizardHouse"
+            && !game_state.daily.is_raining
         {
             return Ok(Some(GoToRoomGoal::new("WizardHouse").into()));
         }

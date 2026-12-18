@@ -110,7 +110,14 @@ impl BotGoal for GenericDay {
                 .then(WaterCropsGoal::new())
                 .then(ExpandTreeFarm::new())
                 .then(FishingGoal::new(FishingLocation::OceanByWilly))
-        } else if game_state.daily.is_raining && main_crop_planted {
+        } else if game_state.daily.is_raining
+            && (main_crop_planted || current_day < 8)
+        {
+            // If we get a rainy day on day 6 or 7, we can delay the
+            // Kale planting while still harvesting it in time to
+            // plant Strawberries.  This is worth while in order to
+            // get the additional catfish income.
+
             // TODO: Conditionally apply HarvestCropsGoal, based on
             // whether delaying the harvest will prevent a harvest at
             // the end of the season.

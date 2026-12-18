@@ -4,13 +4,16 @@ use geometry::{CardinalDirection, Vector};
 use itertools::Either;
 
 use crate::{
-    BuyFromMerchantGoal, DiscardItemGoal, EquipGear, Error, FishInBubbles,
-    GameAction, GameStateExt as _, InventoryGoal, LoadUpFishingRod,
-    MaintainStaminaGoal, MenuCloser, SelectItemGoal, SellToMerchantGoal,
-    StepCountForLuck, UseItem, UseItemOnTile, WaitUntilTimeOfDay,
+    BuyFromMerchantGoal, CraftItemGoal, DiscardItemGoal, EquipGear, Error,
+    FishInBubbles, ForagingGoal, GameAction, GameStateExt as _, InventoryGoal,
+    ItemIterExt as _, ItemLookupExt as _, LoadUpFishingRod,
+    MaintainStaminaGoal, MenuCloser, PickUpMachine, RepairBeachBridgeGoal,
+    SelectItemGoal, SellToMerchantGoal, StepCountForLuck, UseItem,
+    UseItemOnTile, WaitUntilTimeOfDay,
 };
 use game_state::{
-    GameState, Inventory, Item, ItemCategory, ItemId, Key, TimeDelta, Timestamp,
+    GameState, Inventory, Item, ItemCategory, ItemId, Key, ObjectKind,
+    TimeDelta, Timestamp,
 };
 
 use super::{
@@ -55,6 +58,8 @@ struct FishSelling<'a> {
     current_money: i32,
     multiplier: f32,
 }
+
+struct GetBaitMaker;
 
 impl FishingGoal {
     pub fn new(loc: FishingLocation) -> Self {
@@ -133,20 +138,6 @@ impl FishingLocation {
             | FishingLocation::Lake => None,
         }
     }
-
-    const fn bait_maker(&self) -> Option<(Vector<isize>, ItemId)> {
-        match self {
-            FishingLocation::Catfish => {
-                panic!("Dynamic bait maker location for Catfish")
-            }
-            FishingLocation::River => {
-                Some((Vector::new(71, 49), ItemId::CATFISH))
-            }
-            FishingLocation::Ocean => None,
-            FishingLocation::OceanByWilly => None,
-            FishingLocation::Lake => None,
-        }
-    }
 }
 
 impl<'a> FishSelling<'a> {
@@ -194,10 +185,6 @@ impl BotGoal for FishingGoal {
         game_state: &GameState,
         _actions: &mut ActionCollector,
     ) -> Result<BotGoalResult, Error> {
-        if game_state.globals.in_game_time >= self.stop_time {
-            return Ok(BotGoalResult::Completed);
-        }
-
         let opt_bait_maker = game_state
             .locations
             .iter()
@@ -209,15 +196,38 @@ impl BotGoal for FishingGoal {
             .flat_map(|loc| loc.objects.iter().map(move |obj| (loc, obj)))
             .find(|(_, obj)| obj.kind.as_bait_maker().is_some());
 
+        if game_state.globals.in_game_time >= self.stop_time {
+            // We've reached the stopping time.  Grab the bait maker
+            // before we leave.
+            if let Some((bait_maker_loc, bait_maker)) = &opt_bait_maker
+                && bait_maker_loc.name == game_state.player.room_name
+                && bait_maker.tile.chessboard_dist(game_state.player.tile())
+                    <= 1
+            {
+                let pickup = PickUpMachine::new(
+                    bait_maker_loc.name.clone(),
+                    bait_maker.tile,
+                );
+                if !pickup.is_completed(game_state)? {
+                    return Ok(pickup.into());
+                }
+            }
+
+            return Ok(BotGoalResult::Completed);
+        }
+
         let player = &game_state.player;
         let inventory = &player.inventory;
-        let has_bait_maker = inventory.contains(&ItemId::BAIT_MAKER);
         let opt_current_pole = game_state
             .iter_accessible_items()?
             .filter(|item| item.as_fishing_rod().is_some())
             .max_by_key(|item| {
                 item.as_fishing_rod().unwrap().num_attachment_slots
             });
+
+        let prepare_bait_maker = GetBaitMaker::new();
+        let plan_for_bait_maker =
+            prepare_bait_maker.is_completable(game_state)?;
 
         // Before leaving the farm, empty out the current inventory
         // except for the fishing pole.  If not currently on the farm,
@@ -227,16 +237,6 @@ impl BotGoal for FishingGoal {
         if let Some(pole) = opt_current_pole {
             preparation = preparation.with(pole.clone());
         }
-        if player.skills.fishing_level() >= 6 {
-            // This check is a bit generous, since having a sufficient
-            // fishing level is no guarantee that we have the Iridium
-            // Rod.  However, if we don't already have it, we'll
-            // probably get enough cash to buy it during the day, so
-            // picking up the tackle ahead of time is still useful.
-            preparation = preparation.take_if(|item| {
-                matches!(item.category, Some(ItemCategory::Tackle))
-            });
-        }
         if player.room_name == "Farm" {
             preparation = preparation
                 .stamina_recovery_slots(2)
@@ -244,25 +244,31 @@ impl BotGoal for FishingGoal {
                 .craft_missing(true)
                 .with(ItemId::BAIT.with_count(200))
                 .with(ItemId::DELUXE_BAIT.with_count(200))
+                .with(ItemId::BAIT_MAKER)
                 .with_exactly(
-                    ItemId::BAIT_MAKER
-                        .with_count(opt_bait_maker.is_none() as usize),
-                )
-                .with_exactly(
-                    InventoryGoal::current()
-                        .iter_stored_and_carried(game_state)?
+                    game_state
+                        .iter_accessible_items()?
                         .map(|item| &item.id)
                         .filter(|id| id.item_id == ItemId::CATFISH.item_id)
                         .min_by_key(|item| item.quality)
                         .map(|id| {
-                            id.clone().with_count(has_bait_maker as usize)
+                            id.clone().with_count(plan_for_bait_maker as usize)
                         })
                         .unwrap_or(ItemId::CATFISH.with_count(0)),
+                )
+                .with_exactly(
+                    ItemId::HOE.with_count(plan_for_bait_maker as usize),
                 );
         }
 
         if !preparation.is_completed(game_state)? {
             return Ok(preparation.into());
+        }
+
+        if opt_bait_maker.is_none()
+            && !prepare_bait_maker.is_completed(game_state)?
+        {
+            return Ok(prepare_bait_maker.into());
         }
 
         let upgrade = UpgradeFishingRodGoal::new();
@@ -314,7 +320,7 @@ impl BotGoal for FishingGoal {
         let goal = LoadUpFishingRod::new().bait(
             self.loc
                 .preferred_fish()
-                .filter(|_| opt_bait_maker.is_some() || has_bait_maker)
+                .filter(|_| opt_bait_maker.is_some() || plan_for_bait_maker)
                 .map(|preferred_fish| {
                     ItemId::TARGETED_BAIT.with_subtype(preferred_fish)
                 })
@@ -348,7 +354,7 @@ impl BotGoal for FishingGoal {
                             && in_game_time > Timestamp::new(1630)
                     })
                     .unwrap_or(true)
-                && (opt_bait_maker.is_none() && !has_bait_maker)
+                && (opt_bait_maker.is_none() && !plan_for_bait_maker)
             {
                 // The fish shop is open, and we're either out of bait
                 // or low on bait and nearby.  Sell all fish and buy
@@ -394,16 +400,42 @@ impl BotGoal for FishingGoal {
             _ => None,
         };
 
-        if opt_bait_maker.is_none()
-            && has_bait_maker
-            && let Some((bait_maker_tile, _)) = self.loc.bait_maker()
+        let loc = game_state.get_room(
+            opt_bubbles
+                .as_ref()
+                .map(|bubbles| bubbles.bubble_room.as_str())
+                .unwrap_or_else(|| self.loc.room_name()),
+        )?;
+
+        let stand_on = opt_bubbles
+            .as_ref()
+            .map(|bubbles| bubbles.player_tile)
+            .unwrap_or_else(|| self.loc.tile());
+
+        if let Some((bait_maker_loc, bait_maker)) = &opt_bait_maker
+            && (bait_maker_loc.name != loc.name
+                || stand_on.chessboard_dist(bait_maker.tile) > 1)
         {
-            let goal = UseItemOnTile::new(
-                ItemId::BAIT_MAKER,
-                self.loc.room_name(),
-                bait_maker_tile,
-            );
-            return Ok(goal.into());
+            // The bait maker isn't close enough to the fishing spot,
+            // so we should pick it up.
+            return Ok(PickUpMachine::new(
+                bait_maker_loc.name.clone(),
+                bait_maker.tile,
+            )
+            .into());
+        }
+
+        if opt_bait_maker.is_none() && plan_for_bait_maker {
+            let opt_tile = stand_on.iter_adjacent().find(|tile| {
+                loc.water_tiles.is_unset(*tile)
+                    && loc.blocked.is_unset(*tile)
+                    && loc.no_furniture.is_unset(*tile)
+            });
+            if let Some(tile) = opt_tile {
+                let goal =
+                    UseItemOnTile::new(ItemId::BAIT_MAKER, &loc.name, tile);
+                return Ok(goal.into());
+            }
         }
 
         if let Some((loc, obj)) = opt_bait_maker
@@ -858,5 +890,167 @@ impl Display for FishingLocation {
             }
             FishingLocation::Lake => write!(f, "Lake"),
         }
+    }
+}
+
+impl GetBaitMaker {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn is_completed(&self, game_state: &GameState) -> Result<bool, Error> {
+        Ok(matches!(
+            self.next_step(game_state)?,
+            None | Some(BotGoalResult::Completed)
+        ))
+    }
+
+    pub fn is_completable(
+        &self,
+        game_state: &GameState,
+    ) -> Result<bool, Error> {
+        Ok(self.next_step(game_state)?.is_some())
+    }
+
+    /// Returns the next action to take, if possible, or None if the
+    /// bait maker cannot be acquired.  This signature is distint from
+    /// `BotGoal::apply`, because it needs to distinguish between "no
+    /// action required because goal has been reached" and "no action
+    /// required because goal is impossible".
+    fn next_step(
+        &self,
+        game_state: &GameState,
+    ) -> Result<Option<BotGoalResult>, Error> {
+        let carried = game_state.player.inventory.to_hash_map();
+        if carried.contains_key(&ItemId::BAIT_MAKER) {
+            return Ok(Some(BotGoalResult::Completed));
+        }
+
+        let stored = game_state.iter_stored_items("Farm")?.item_counts();
+        if stored.contains_key(&ItemId::BAIT_MAKER) {
+            // Bait maker is stashed in a chest, so just pick it up.
+            let goal = InventoryGoal::current().with(ItemId::BAIT_MAKER);
+            return Ok(Some(goal.into()));
+        }
+
+        let opt_pickup = game_state
+            .locations
+            .iter()
+            .filter(|loc| {
+                ["Farm", "Town", "Forest", "Mountain", "Beach"]
+                    .contains(&loc.name.as_str())
+            })
+            .find_map(|loc| {
+                loc.objects.iter().find_map(|obj| {
+                    obj.kind
+                        .as_bait_maker()
+                        .is_some()
+                        .then(|| PickUpMachine::new(loc.name.clone(), obj.tile))
+                })
+            });
+        if let Some(pickup) = opt_pickup {
+            // Bait maker already exists, but we left it somewhere.
+            return Ok(Some(pickup.into()));
+        }
+
+        let ingredients = || ItemId::BAIT_MAKER.iter_recipe().unwrap();
+
+        if ingredients().all(|(id, count)| carried.item_count(&id) >= count) {
+            // Have enough ingredients to craft the bait maker
+            return Ok(Some(CraftItemGoal::new(ItemId::BAIT_MAKER).into()));
+        }
+
+        if ingredients().all(|(id, count)| {
+            carried.item_count(&id) + stored.item_count(&id) >= count
+        }) {
+            // Just need to grab resources out of the chests, then we
+            // could craft the bait maker.
+            return Ok(Some(
+                InventoryGoal::current()
+                    .with(ingredients().map(|(id, count)| id.with_count(count)))
+                    .into(),
+            ));
+        }
+
+        let forageable = game_state
+            .get_room("Beach")?
+            .objects
+            .iter()
+            .filter_map(|obj| match &obj.kind {
+                ObjectKind::Other { id, .. } => Some(id),
+                _ => None,
+            })
+            .map(|id| (id, 1))
+            .item_counts();
+        if ingredients().any(|(id, count)| {
+            carried.item_count(&id)
+                + stored.item_count(&id)
+                + forageable.item_count(&id)
+                < count
+        }) {
+            // Even if we foraged everything from the beach, we still
+            // wouldn't have enough to craft the bait maker.
+            return Ok(None);
+        }
+
+        let repair_bridge = RepairBeachBridgeGoal::new();
+        let bridge_is_repaired = repair_bridge.is_repaired(game_state)?;
+        if !bridge_is_repaired
+            && carried.item_count(&ItemId::WOOD)
+                + stored.item_count(&ItemId::WOOD)
+                < 300
+        {
+            // In theory we could pick up enough forage to craft a
+            // bait maker, but have no way to get to the tidepools.
+            return Ok(None);
+        }
+
+        // From here on, we've cleared all the checks, so we're ready
+        // to start taking actions.
+
+        // We need to grab everything that we need to bring to the
+        // tidepools.  As long as we're headed down to the tidepools,
+        // we might as well pick up all the coral/sea urchins there,
+        // so any excess stays in the chests on the farm.
+        let prepare = InventoryGoal::current().with(
+            ingredients()
+                .chain(std::iter::once((
+                    ItemId::WOOD,
+                    if bridge_is_repaired { 0 } else { 300 },
+                )))
+                .filter_map(|(id, count)| {
+                    let num_forage = forageable.item_count(&id);
+                    (num_forage < count)
+                        .then(|| id.with_count(count - num_forage))
+                }),
+        );
+        if !prepare.is_completed(game_state)? {
+            return Ok(Some(prepare.into()));
+        }
+
+        if !repair_bridge.is_completed(game_state)? {
+            return Ok(Some(repair_bridge.into()));
+        }
+
+        let foraging = ForagingGoal::new()
+            .location("Beach")
+            .take_if(|id| id == &ItemId::CORAL || id == &ItemId::SEA_URCHIN);
+        Ok(Some(foraging.into()))
+    }
+}
+
+impl BotGoal for GetBaitMaker {
+    fn description(&self) -> Cow<'static, str> {
+        "Grab/make a bait maker".into()
+    }
+
+    fn apply(
+        &mut self,
+        game_state: &GameState,
+        _actions: &mut ActionCollector,
+    ) -> Result<BotGoalResult, Error> {
+        Ok(self
+            .next_step(game_state)?
+            .unwrap_or_else(|| BotGoalResult::Completed))
     }
 }

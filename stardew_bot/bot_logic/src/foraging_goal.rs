@@ -6,7 +6,7 @@ use std::{
 use geometry::{Direction, Vector};
 
 use crate::{ActivateTile, Error, MovementGoal};
-use game_state::{GameState, ObjectKind, TileMap, Timestamp};
+use game_state::{GameState, ItemId, ObjectKind, TileMap, Timestamp};
 
 use super::{
     GameStateExt as _, LocationExt as _, RepairBeachBridgeGoal,
@@ -16,6 +16,10 @@ use super::{
 
 pub struct ForagingGoal {
     location: Option<Cow<'static, str>>,
+
+    /// If present, only items for which this function returns true
+    /// will be collected.
+    take_if: Option<Box<dyn Fn(&ItemId) -> bool>>,
 
     // TODO: Extract these out into a more general handling that can
     // be applied to any goal.
@@ -33,6 +37,7 @@ impl ForagingGoal {
     pub fn new() -> Self {
         Self {
             location: None,
+            take_if: None,
             stop_at_time: None,
             stop_with_stamina: None,
         }
@@ -42,6 +47,13 @@ impl ForagingGoal {
     pub fn location(self, location: impl Into<Cow<'static, str>>) -> Self {
         Self {
             location: Some(location.into()),
+            ..self
+        }
+    }
+
+    pub fn take_if(self, func: impl Fn(&ItemId) -> bool + 'static) -> Self {
+        Self {
+            take_if: Some(Box::new(func)),
             ..self
         }
     }
@@ -182,6 +194,7 @@ impl ForagingGoal {
     }
 
     fn next_forageable_in_room(
+        &self,
         game_state: &GameState,
         room_name: &str,
     ) -> Result<Option<Vector<isize>>, Error> {
@@ -201,6 +214,11 @@ impl ForagingGoal {
             .objects
             .iter()
             .filter(|obj| obj.kind.is_forage())
+            .filter(|obj| match (&self.take_if, &obj.kind) {
+                (None, _) => true,
+                (Some(func), ObjectKind::Other { id, .. }) => func(id),
+                _ => false,
+            })
             .map(|obj| obj.tile)
             .filter(|tile| distances.is_some(*tile))
             .min_by_key(|tile| {
@@ -215,7 +233,8 @@ impl ForagingGoal {
         game_state: &GameState,
     ) -> Result<Option<(String, Vector<isize>)>, Error> {
         if let Some(loc) = &self.location {
-            Ok(Self::next_forageable_in_room(game_state, loc)?
+            Ok(self
+                .next_forageable_in_room(game_state, loc)?
                 .map(|tile| (loc.to_string(), tile)))
         } else {
             Self::next_forageable_in_any_room(game_state)

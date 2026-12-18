@@ -61,6 +61,10 @@ impl RepairBeachBridgeGoal {
 
         Ok(!can_repair)
     }
+
+    pub fn is_repaired(&self, game_state: &GameState) -> Result<bool, Error> {
+        Ok(self.bridge_tile(game_state)?.is_none())
+    }
 }
 
 impl BotGoal for RepairBeachBridgeGoal {

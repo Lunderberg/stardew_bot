@@ -363,7 +363,9 @@ impl ItemId {
         }
     }
 
-    pub fn iter_recipe(&self) -> Option<impl Iterator<Item = (ItemId, usize)>> {
+    pub fn iter_recipe(
+        &self,
+    ) -> Option<impl Iterator<Item = (ItemId, usize)> + use<>> {
         let items: [Option<(ItemId, usize)>; 3] = if self == &ItemId::SPRINKLER
         {
             [
