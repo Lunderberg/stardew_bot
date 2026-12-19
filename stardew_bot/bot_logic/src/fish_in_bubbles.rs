@@ -33,6 +33,10 @@ pub struct FishInBubbles {
     /// bobber's center, so this allows us to catch slightly better
     /// fish while still using the bubbles.
     pub target_bobber: Vector<f32>,
+
+    /// The bobber position for the deepest water that can be reached
+    /// from the player tile.
+    pub deepest_bobber_pos: Vector<f32>,
 }
 
 impl FishInBubbles {
@@ -204,15 +208,36 @@ impl FishInBubbles {
                 })
                 .expect("Iterator is non-empty");
 
+                let deepest_bobber_pos =
+                    iter_fish_in_bubbles_offset(fishing_level)
+                        .map(|offset| stand_on + offset)
+                        .max_by_key(|&tile| predictor.dist_from_land(tile))
+                        .map(|tile| {
+                            let tile: Vector<f32> = tile.into();
+                            tile - Vector::new(0.5, 0.5)
+                        })
+                        .expect(
+                            "Iterator contains at least the bubble tile itself",
+                        );
+
                 Some(FishInBubbles {
                     bubble_room: bubble_room.clone(),
                     bubble_tile: bubbles.tile,
                     bubble_duration: bubbles.duration,
                     player_tile: stand_on,
                     target_bobber,
+                    deepest_bobber_pos,
                 })
             });
         Ok(iter_bubbles)
+    }
+
+    pub fn best_bobber_pos(&self, in_game_time: Timestamp) -> Vector<f32> {
+        if self.bubble_duration.contains(&in_game_time) {
+            self.target_bobber
+        } else {
+            self.deepest_bobber_pos
+        }
     }
 }
 

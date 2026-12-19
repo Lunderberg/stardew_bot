@@ -535,7 +535,7 @@ impl BotGoal for FishingGoal {
 
         let target_bobber = opt_bubbles
             .as_ref()
-            .map(|bubbles| bubbles.target_bobber)
+            .map(|bubbles| bubbles.best_bobber_pos(in_game_time))
             .unwrap_or_else(|| {
                 let bobber_tile =
                     self.loc.tile() + self.loc.facing().offset() * 5;

@@ -348,8 +348,8 @@ impl BotGoal for SecondDay {
             return Ok(organization.into());
         }
 
-        let fish_once =
-            FishOnceGoal::new().target_bobber_pos(bubbles.target_bobber);
+        let fish_once = FishOnceGoal::new()
+            .target_bobber_pos(bubbles.best_bobber_pos(in_game_time));
         return Ok(fish_once.into());
     }
 }
