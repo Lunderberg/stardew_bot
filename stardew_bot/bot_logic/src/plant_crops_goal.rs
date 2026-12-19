@@ -298,7 +298,11 @@ impl PlantCropsGoal {
             .objects
             .iter()
             .filter(|obj| plan.empty_spaces.contains(&obj.tile))
-            .filter(|obj| !matches!(obj.kind, ObjectKind::HoeDirt(_)))
+            .filter(|obj| match &obj.kind {
+                ObjectKind::HoeDirt(_) => false,
+                ObjectKind::Tree(_) => false,
+                _ => true,
+            })
             .map(|obj| (obj.tile, obj.kind.get_tool()));
 
         let opt_axe = game_state.current_axe()?;
