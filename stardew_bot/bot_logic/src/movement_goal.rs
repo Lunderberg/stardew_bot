@@ -1502,7 +1502,8 @@ impl BotGoal for ChairJumpGoal {
                             .filter(|obj| match &obj.kind {
                                 ObjectKind::Tree(_)
                                 | ObjectKind::FruitTree(_)
-                                | ObjectKind::Chest(_) => true,
+                                | ObjectKind::Chest(_)
+                                | ObjectKind::Scarecrow => true,
                                 ObjectKind::HoeDirt(hoe_dirt) => {
                                     hoe_dirt.can_harvest()
                                 }
