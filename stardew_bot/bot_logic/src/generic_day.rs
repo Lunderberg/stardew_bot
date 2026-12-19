@@ -134,6 +134,7 @@ impl BotGoal for GenericDay {
                     FishingGoal::new(FishingLocation::Catfish)
                         .stop_time(stop_fishing_time),
                 )
+                .then(ShipMostFishGoal::new())
                 .then(harvest)
         } else if current_day == 4 {
             stack
