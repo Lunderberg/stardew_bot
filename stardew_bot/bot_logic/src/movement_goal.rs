@@ -167,6 +167,7 @@ impl GraphSearch<RoomSearchNode> for ConnectedRoomGraph<'_> {
                 let reachable = loc
                     .pathfinding(self.statics)
                     .clear_breakables(self.clear_breakables)
+                    .craftable_clearing_cost(100)
                     .allow_chair_jump()
                     .reachable(node.current_pos);
 

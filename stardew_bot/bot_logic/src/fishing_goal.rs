@@ -415,21 +415,16 @@ impl BotGoal for FishingGoal {
             _ => None,
         };
 
-        let loc = game_state.get_room(
-            opt_bubbles
-                .as_ref()
-                .map(|bubbles| bubbles.bubble_room.as_str())
-                .unwrap_or_else(|| self.loc.room_name()),
-        )?;
-
         let stand_on = opt_bubbles
             .as_ref()
-            .map(|bubbles| bubbles.player_tile)
-            .unwrap_or_else(|| self.loc.tile());
+            .map(|bubbles| (bubbles.bubble_room.as_str(), bubbles.player_tile))
+            .unwrap_or_else(|| (self.loc.room_name(), self.loc.tile()));
+
+        let loc = game_state.get_room(&stand_on.0)?;
 
         if let Some((bait_maker_loc, bait_maker)) = &opt_bait_maker
-            && (bait_maker_loc.name != loc.name
-                || stand_on.chessboard_dist(bait_maker.tile) > 1)
+            && (bait_maker_loc.name != stand_on.0
+                || stand_on.1.chessboard_dist(bait_maker.tile) > 1)
         {
             // The bait maker isn't close enough to the fishing spot,
             // so we should pick it up.
@@ -440,8 +435,13 @@ impl BotGoal for FishingGoal {
             .into());
         }
 
+        let movement = MovementGoal::new(stand_on.0, stand_on.1.into());
+        if !movement.is_completed(game_state) {
+            return Ok(movement.into());
+        }
+
         if opt_bait_maker.is_none() && plan_for_bait_maker {
-            let opt_tile = stand_on.iter_adjacent().find(|tile| {
+            let opt_tile = stand_on.1.iter_adjacent().find(|tile| {
                 loc.water_tiles.is_unset(*tile)
                     && loc.blocked.is_unset(*tile)
                     && loc.no_furniture.is_unset(*tile)
@@ -496,15 +496,6 @@ impl BotGoal for FishingGoal {
                 );
                 return Ok(goal.into());
             }
-        }
-
-        let stand_on = opt_bubbles
-            .as_ref()
-            .map(|bubbles| (bubbles.bubble_room.as_str(), bubbles.player_tile))
-            .unwrap_or_else(|| (self.loc.room_name(), self.loc.tile()));
-        let movement = MovementGoal::new(stand_on.0, stand_on.1.into());
-        if !movement.is_completed(game_state) {
-            return Ok(movement.into());
         }
 
         if let Some(item) = player

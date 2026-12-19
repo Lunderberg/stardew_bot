@@ -65,6 +65,7 @@ impl FishInBubbles {
         for (room_tile, dist) in game_state
             .global_pathfinding()
             .allow_chair_jump()
+            .craftable_clearing_cost(100)
             .iter_dijkstra_forward(
                 &game_state.player.room_name,
                 game_state.player.tile(),
