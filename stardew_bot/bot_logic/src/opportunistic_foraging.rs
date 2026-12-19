@@ -67,7 +67,7 @@ impl BotInterrupt for OpportunisticForaging {
             .iter_items()
             .any(|item| item == &ItemId::HOE);
         let can_hoe = has_hoe && game_state.player.current_stamina > 2.0;
-        let should_hoe = can_hoe && game_state.player.room_name != "Farm";
+        let is_farm = game_state.player.room_name == "Farm";
 
         let radius2 = self.radius * self.radius;
 
@@ -80,9 +80,9 @@ impl BotInterrupt for OpportunisticForaging {
             .filter_map(|obj| {
                 let opt_tool = match &obj.kind {
                     ObjectKind::HoeDirt(hoe_dirt)
-                        if hoe_dirt.has_crop() && should_hoe =>
+                        if hoe_dirt.has_crop() && !is_farm =>
                     {
-                        Some(ItemId::HOE)
+                        None
                     }
                     ObjectKind::FruitTree(fruit_tree)
                         if fruit_tree.num_fruit > 0 =>
