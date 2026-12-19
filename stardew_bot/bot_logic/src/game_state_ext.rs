@@ -53,6 +53,8 @@ pub trait GameStateExt {
     fn current_pickaxe(&self) -> Result<Option<&ItemId>, Error>;
 
     fn global_pathfinding(&self) -> GlobalPathfinding<'_>;
+
+    fn need_early_battery(&self) -> bool;
 }
 
 static RESERVED_FOR_GIFTS: LazyLock<[(ItemId, usize); 1]> =
@@ -252,6 +254,24 @@ impl GameStateExt for GameState {
 
     fn global_pathfinding(&self) -> GlobalPathfinding<'_> {
         GlobalPathfinding::new(self)
+    }
+
+    fn need_early_battery(&self) -> bool {
+        self.statics
+            .bundles
+            .iter()
+            .filter_map(|bundle| {
+                self.globals
+                    .bundles
+                    .get(&bundle.bundle_index)
+                    .map(|flags| (bundle, flags))
+            })
+            .any(|(bundle, flags)| {
+                bundle
+                    .iter_items()
+                    .zip(flags)
+                    .any(|(item, done)| item.id == ItemId::BATTERY && !done)
+            })
     }
 }
 

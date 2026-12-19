@@ -74,6 +74,8 @@ impl BotGoal for GenericDay {
                 && game_state.globals.days_played() % 7 != 6
         };
 
+        let need_early_battery = game_state.need_early_battery();
+
         let plant_crops = if current_day < 5 {
             PlantCropsGoal::new([ItemId::PARSNIP_SEEDS.with_count(60)])
                 .buy_missing_seeds(false)
@@ -176,14 +178,19 @@ impl BotGoal for GenericDay {
                         .with(ItemId::MAGMA_GEODE.with_count(1000))
                         .with(ItemId::OMNI_GEODE.with_count(1000))
                         .with_exactly(
-                            ItemId::PARSNIP.with_quality(Quality::Gold),
+                            ItemId::PARSNIP
+                                .with_quality(Quality::Gold)
+                                .with_count(need_early_battery as usize),
                         )
                         .stamina_recovery_slots(1),
                 )
-                .then(GiveGiftGoal::new(
-                    "Pam",
-                    ItemId::PARSNIP.with_quality(Quality::Gold),
-                ))
+                .then_if(
+                    GiveGiftGoal::new(
+                        "Pam",
+                        ItemId::PARSNIP.with_quality(Quality::Gold),
+                    ),
+                    need_early_battery,
+                )
                 .then(PickUpUpgradedTool::new())
                 .then(GeodeCrackingGoal::new().sell_minerals(true))
                 .then(BuyFromMerchantGoal::new(
@@ -247,7 +254,9 @@ impl BotGoal for GenericDay {
                         .with(ItemId::OMNI_GEODE.with_count(1000))
                         .with(ItemId::CLAY.with_count(1000))
                         .with_exactly(
-                            ItemId::PARSNIP.with_quality(Quality::Gold),
+                            ItemId::PARSNIP
+                                .with_quality(Quality::Gold)
+                                .with_count(need_early_battery as usize),
                         )
                         .stamina_recovery_slots(1),
                 )
@@ -260,10 +269,13 @@ impl BotGoal for GenericDay {
                     "Carpenter",
                     ItemId::WOOD.with_count(650),
                 ))
-                .then(GiveGiftGoal::new(
-                    "Pam",
-                    ItemId::PARSNIP.with_quality(Quality::Gold),
-                ))
+                .then_if(
+                    GiveGiftGoal::new(
+                        "Pam",
+                        ItemId::PARSNIP.with_quality(Quality::Gold),
+                    ),
+                    need_early_battery,
+                )
                 .then(UpgradeToolGoal::new(ItemId::AXE))
                 .then(
                     GeodeCrackingGoal::new()
