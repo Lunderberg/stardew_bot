@@ -760,7 +760,7 @@ impl<'a> VMEvaluator<'a> {
             let instruction = &self.vm.instructions[self.current_instruction.0];
             let mut next_instruction =
                 InstructionIndex(self.current_instruction.0 + 1);
-            self.values.increment_eval_counter();
+            self.values.stats_mut().num_instructions_evaluated += 1;
 
             match instruction {
                 Instruction::NoOp => {}
@@ -1390,6 +1390,9 @@ impl<'a> VMEvaluator<'a> {
             num_bytes += region_bytes;
         }
 
+        self.values.stats_mut().num_reads += 1;
+        self.values.stats_mut().num_bytes_read += num_bytes;
+
         let mut new_stack_value = if num_bytes
             <= StackValue::SMALL_BYTE_ARRAY_SIZE
         {
@@ -1438,6 +1441,19 @@ impl<'a> VMEvaluator<'a> {
                     .expect("Was Some(_) in first check")
                     .try_into()
                     .expect("Was convertible to usize in first check");
+
+                {
+                    const PAGE_SIZE: usize = 4096;
+                    let ptr = ptr.as_usize();
+                    let start = ptr / PAGE_SIZE;
+                    let end = (ptr + region_bytes).div_ceil(PAGE_SIZE);
+
+                    let stats = self.values.stats_mut();
+                    stats.num_pages_read += end - start;
+                    for page in start..end {
+                        stats.pages_read.insert((page * PAGE_SIZE).into());
+                    }
+                }
 
                 let (left, right) = bytes.split_at_mut(region_bytes);
                 bytes = right;

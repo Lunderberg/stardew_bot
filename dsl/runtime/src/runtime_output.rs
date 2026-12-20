@@ -1,4 +1,4 @@
-use std::any::Any;
+use std::{any::Any, collections::HashSet};
 
 use dsl_ir::{Pointer, RustNativeObject, RustType, StackValue};
 
@@ -6,7 +6,16 @@ use crate::{Error, ValueIndex};
 
 pub struct RuntimeOutput {
     values: Vec<StackValue>,
-    num_instructions_evaluated: usize,
+    stats: VMStats,
+}
+
+#[derive(Default, Clone)]
+pub struct VMStats {
+    pub num_instructions_evaluated: usize,
+    pub num_reads: usize,
+    pub num_bytes_read: usize,
+    pub num_pages_read: usize,
+    pub pages_read: HashSet<Pointer>,
 }
 
 mod detail {
@@ -30,7 +39,7 @@ impl RuntimeOutput {
         let values = (0..size).map(|_| StackValue::None).collect();
         Self {
             values,
-            num_instructions_evaluated: 0,
+            stats: Default::default(),
         }
     }
 
@@ -120,12 +129,12 @@ impl RuntimeOutput {
         Ok(opt_obj)
     }
 
-    pub fn num_instructions_evaluated(&self) -> usize {
-        self.num_instructions_evaluated
+    pub fn stats(&self) -> &VMStats {
+        &self.stats
     }
 
-    pub fn increment_eval_counter(&mut self) {
-        self.num_instructions_evaluated += 1;
+    pub fn stats_mut(&mut self) -> &mut VMStats {
+        &mut self.stats
     }
 
     pub fn push(&mut self, value: impl Into<StackValue>) {

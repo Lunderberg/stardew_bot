@@ -36,6 +36,14 @@ pub struct GameStateReader {
     vm: VirtualMachine,
 }
 
+#[derive(Default, Clone)]
+pub struct GameReaderStats {
+    pub num_values_read: usize,
+    pub num_bytes_read: usize,
+    pub num_pages_read_ignoring_cache: usize,
+    pub num_pages_read: usize,
+}
+
 #[derive(RustNativeObject, Debug, Clone)]
 pub struct GameStateDelta {
     global_game_state: GlobalGameState,
@@ -390,14 +398,15 @@ impl GameStateReader {
     pub fn read_full_state(
         &self,
         cache: CachedReader,
-    ) -> Result<GameState, Error> {
-        let mut state: GameState = self
+    ) -> Result<(GameState, GameReaderStats), Error> {
+        let mut results = self
             .vm
             .get_function("read_full_state")?
             .with_reader(cache)
-            .evaluate()?
-            .take_obj(0)?
-            .ok_or(Error::ExpectedNonEmptyValue)?;
+            .evaluate()?;
+        let mut state: GameState =
+            results.take_obj(0)?.ok_or(Error::ExpectedNonEmptyValue)?;
+        let mut stats = GameReaderStats::from_vm(results.stats());
 
         state.fixup_blocked_areas()?;
         Location::add_building_warps(&mut state.locations);
@@ -413,17 +422,19 @@ impl GameStateReader {
             // is not stored in any of the usual locations.
             // Therefore, read the current location and add it to the
             // list of locations.
-            let current_location = self.read_full_current_location(cache)?;
+            let (current_location, loc_stats) =
+                self.read_full_current_location(cache)?;
             state.update_location(current_location);
+            stats.increment(&loc_stats);
         }
 
-        Ok(state)
+        Ok((state, stats))
     }
 
     pub fn read_delta_state(
         &self,
         cache: CachedReader,
-    ) -> Result<GameStateDelta, Error> {
+    ) -> Result<(GameStateDelta, GameReaderStats), Error> {
         let read_rng_state = !env_var_flag("SKIP_RNG_STATE");
         let read_location_delta = !env_var_flag("SKIP_LOCATION_DELTA");
         let read_player = !env_var_flag("SKIP_PLAYER");
@@ -444,24 +455,52 @@ impl GameStateReader {
             + 0x80 * (read_bombs as u64)
             + 0x100 * (read_furniture as u64);
 
-        self.vm
+        let mut results = self
+            .vm
             .get_function("read_delta_state")?
             .with_reader(cache)
             .with_args([read_flags])?
-            .evaluate()?
-            .take_obj(0)?
-            .ok_or(Error::ExpectedNonEmptyValue)
+            .evaluate()?;
+
+        let delta = results.take_obj(0)?.ok_or(Error::ExpectedNonEmptyValue)?;
+        let stats = GameReaderStats::from_vm(results.stats());
+
+        Ok((delta, stats))
     }
 
     pub fn read_full_current_location(
         &self,
         cache: CachedReader,
-    ) -> Result<Location, Error> {
-        self.vm
+    ) -> Result<(Location, GameReaderStats), Error> {
+        let mut results = self
+            .vm
             .get_function("read_full_current_location")?
             .with_reader(cache)
-            .evaluate()?
-            .take_obj(0)?
-            .ok_or(Error::ExpectedNonEmptyValue)
+            .evaluate()?;
+
+        let loc = results.take_obj(0)?.ok_or(Error::ExpectedNonEmptyValue)?;
+
+        let stats = GameReaderStats::from_vm(results.stats());
+
+        Ok((loc, stats))
+    }
+}
+
+impl GameReaderStats {
+    pub fn increment(&mut self, other: &Self) {
+        self.num_values_read += other.num_values_read;
+        self.num_bytes_read += other.num_bytes_read;
+        self.num_pages_read_ignoring_cache +=
+            other.num_pages_read_ignoring_cache;
+        self.num_pages_read += other.num_pages_read;
+    }
+
+    fn from_vm(stats: &dsl::runtime::VMStats) -> Self {
+        Self {
+            num_values_read: stats.num_reads,
+            num_bytes_read: stats.num_bytes_read,
+            num_pages_read_ignoring_cache: stats.num_pages_read,
+            num_pages_read: stats.pages_read.len(),
+        }
     }
 }

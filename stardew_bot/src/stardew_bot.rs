@@ -8,7 +8,7 @@ use crate::{
 use bot_logic::{
     BotLogic, GameAction, GameStateExt as _, GeodePredictor, ItemIterExt as _,
 };
-use game_state::{BundleIngredient, GameStateReader, ItemId};
+use game_state::{BundleIngredient, GameReaderStats, GameStateReader, ItemId};
 
 use env_var_flag::env_var_flag;
 use geometry::Vector;
@@ -44,6 +44,10 @@ pub struct StardewBot {
     /// An object that can generate and update a `GameState` object,
     /// to reflect the current state of the game.
     game_state_reader: GameStateReader,
+
+    /// Cumulative statistics on how much the `GameStateReader` needed
+    /// to read from the remote process.
+    reader_stats: GameReaderStats,
 
     /// Previous frame's per-widget timers
     widget_timing_stats: Vec<WidgetTimingStatistics>,
@@ -181,12 +185,20 @@ impl StardewBot {
             GameState::build_reader(tui_globals.cached_reader())
         )?;
 
-        let game_state = time_it!(
+        let (game_state, stats) = time_it!(
             "Read current state",
             game_state_reader.read_full_state(tui_globals.cached_reader())
         )?;
 
         if show_startup_times {
+            println!("\tNum Values: {}", stats.num_values_read);
+            println!("\tNum Bytes: {}", stats.num_bytes_read);
+            println!(
+                "\tNum Pages (w/o cache): {}",
+                stats.num_pages_read_ignoring_cache
+            );
+            println!("\tNum Pages (w/  cache): {}", stats.num_pages_read);
+
             time_it!(
                 "Test-run of bot logic",
                 BotLogic::new(true).update(&game_state)
@@ -265,6 +277,7 @@ impl StardewBot {
             layout,
             buffers,
             game_state_reader,
+            reader_stats: Default::default(),
             widget_timing_stats: Vec::new(),
             x11_handler,
             should_exit: false,
@@ -587,6 +600,7 @@ impl StardewBot {
             std::time::Duration::from_secs(1) / target_fps;
 
         let mut timing_stats = FrameTimingStatistics::default();
+        let mut timing_stats_cum = FrameTimingStatistics::default();
         let mut event_poll_result = false;
 
         let before_main_loop = std::time::Instant::now();
@@ -668,6 +682,7 @@ impl StardewBot {
                 main_loop_active,
                 total_frame_time: finished_sleep - main_loop_start,
             };
+            timing_stats_cum.increment(&timing_stats);
 
             num_frames += 1;
         }
@@ -682,6 +697,38 @@ impl StardewBot {
                 println!(
                     "Main loop per frame: {:?}",
                     main_loop_time / num_frames
+                );
+
+                println!("");
+
+                println!(
+                    "Avg. sleep (requested) / frame: {:?}",
+                    timing_stats_cum.sleep_requested / num_frames,
+                );
+                println!(
+                    "Avg. sleep (actual) / frame: {:?}",
+                    timing_stats_cum.sleep_actual / num_frames,
+                );
+
+                println!("");
+
+                let per_frame =
+                    |value| -> f32 { (value as f32) / (num_frames as f32) };
+                println!(
+                    "Values read / frame: {:.1}",
+                    per_frame(self.reader_stats.num_values_read),
+                );
+                println!(
+                    "Bytes read / frame: {:.1}",
+                    per_frame(self.reader_stats.num_bytes_read),
+                );
+                println!(
+                    "Pages read / frame (w/o cache): {:.1}",
+                    per_frame(self.reader_stats.num_pages_read_ignoring_cache),
+                );
+                println!(
+                    "Pages read / frame (w/  cache): {:.1}",
+                    per_frame(self.reader_stats.num_pages_read),
                 );
             }
         }
@@ -719,9 +766,10 @@ impl StardewBot {
 
     fn try_update_game_state(&mut self) -> Result<(), Error> {
         let requires_new_location_read = {
-            let delta = self
+            let (delta, stats) = self
                 .game_state_reader
                 .read_delta_state(self.tui_globals.cached_reader())?;
+            self.reader_stats.increment(&stats);
 
             let game_state = self
                 .tui_globals
@@ -749,9 +797,10 @@ impl StardewBot {
     }
 
     fn try_update_current_location(&mut self) -> Result<(), Error> {
-        let loc = self
+        let (loc, stats) = self
             .game_state_reader
             .read_full_current_location(self.tui_globals.cached_reader())?;
+        self.reader_stats.increment(&stats);
 
         self.tui_globals
             .get_mut::<GameState>()
@@ -939,5 +988,19 @@ impl StardewBot {
         })?;
 
         Ok(())
+    }
+}
+
+impl FrameTimingStatistics {
+    fn increment(&mut self, other: &Self) {
+        self.sleep_requested += other.sleep_requested;
+        self.sleep_actual += other.sleep_actual;
+        self.handle_input += other.handle_input;
+        self.update_per_frame_values += other.update_per_frame_values;
+        self.update_bot_logic += other.update_bot_logic;
+        self.periodic_update += other.periodic_update;
+        self.draw += other.draw;
+        self.main_loop_active += other.main_loop_active;
+        self.total_frame_time += other.total_frame_time;
     }
 }

@@ -2,7 +2,7 @@ mod error;
 pub use error::Error;
 
 mod game_state;
-pub use game_state::{GameState, GameStateReader};
+pub use game_state::{GameReaderStats, GameState, GameStateReader};
 
 mod timestamp;
 pub use timestamp::{TimeDelta, Timestamp};

@@ -1822,7 +1822,7 @@ pub fn other_functions_do_not_impact_performance(
             .map_err(Into::into)?
             .evaluate()
             .map_err(Into::into)?;
-        res.num_instructions_evaluated()
+        res.stats().num_instructions_evaluated
     };
 
     let without_slow_function = {
@@ -1842,7 +1842,7 @@ pub fn other_functions_do_not_impact_performance(
             .map_err(Into::into)?
             .evaluate()
             .map_err(Into::into)?;
-        res.num_instructions_evaluated()
+        res.stats().num_instructions_evaluated
     };
 
     assert_eq!(with_slow_function, without_slow_function);
