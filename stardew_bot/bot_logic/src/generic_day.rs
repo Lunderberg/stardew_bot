@@ -76,7 +76,7 @@ impl BotGoal for GenericDay {
 
         let need_early_battery = game_state.need_early_battery();
 
-        let plant_crops = if current_day < 5 {
+        let mut plant_crops = if current_day < 5 {
             PlantCropsGoal::new([ItemId::PARSNIP_SEEDS.with_count(60)])
                 .buy_missing_seeds(false)
         } else if current_day < 14 {
@@ -237,15 +237,13 @@ impl BotGoal for GenericDay {
                         .clone()
                         .buy_missing_seeds(false)
                         .craft_missing(false)
-                        .stop_time(1200)
+                        .stop_time(1100)
                         .opportunistic_clay_farming(6),
                 )
-                .then(
+                .then_if(
                     InventoryGoal::empty()
                         .with(ItemId::HOE)
                         .with(ItemId::WOOD.with_count(1000))
-                        .with(ItemId::AXE)
-                        .with(ItemId::COPPER_BAR.with_count(5))
                         .with_category(ItemCategory::Gem)
                         .with_category(ItemCategory::Mineral)
                         .with(ItemId::GEODE.with_count(1000))
@@ -259,6 +257,28 @@ impl BotGoal for GenericDay {
                                 .with_count(need_early_battery as usize),
                         )
                         .stamina_recovery_slots(1),
+                    game_state.player.room_name == "Farm"
+                        || game_state.player.room_name == "FarmHouse",
+                )
+                .then_if(
+                    InventoryGoal::current()
+                        .with(ItemId::AXE)
+                        .with(ItemId::COPPER_BAR.with_count(5)),
+                    game_state.current_axe()?.is_some(),
+                )
+                .then(UpgradeToolGoal::new(ItemId::AXE))
+                .then_if(
+                    GiveGiftGoal::new(
+                        "Pam",
+                        ItemId::PARSNIP.with_quality(Quality::Gold),
+                    ),
+                    need_early_battery,
+                )
+                .then(
+                    GeodeCrackingGoal::new()
+                        .sell_gems(true)
+                        .sell_minerals(true)
+                        .sell_iridium_ore(true),
                 )
                 .then(
                     SellToMerchantGoal::new("Carpenter")
@@ -267,29 +287,24 @@ impl BotGoal for GenericDay {
                 )
                 .then(BuyFromMerchantGoal::new(
                     "Carpenter",
-                    ItemId::WOOD.with_count(650),
+                    ItemId::WOOD
+                        .with_count(plant_crops.required_wood(game_state)?),
                 ))
-                .then_if(
-                    GiveGiftGoal::new(
-                        "Pam",
-                        ItemId::PARSNIP.with_quality(Quality::Gold),
-                    ),
-                    need_early_battery,
-                )
-                .then(UpgradeToolGoal::new(ItemId::AXE))
-                .then(
-                    GeodeCrackingGoal::new()
-                        .sell_gems(true)
-                        .sell_minerals(true)
-                        .sell_iridium_ore(true),
-                )
                 .then(plant_crops.clone().only_buy_missing_seeds())
-                .then(BuyFromMerchantGoal::new(
-                    "Saloon",
-                    ItemId::SALAD.with_count(20),
-                ))
-                .then(ForagingGoal::new().location("Beach"))
+                .then_if(
+                    ForagingGoal::new().location("Beach"),
+                    game_state
+                        .iter_accessible_items()?
+                        .all(|item| item.id != ItemId::BAIT_MAKER),
+                )
                 .then(plant_crops.clone())
+                .then(
+                    BuyFromMerchantGoal::new(
+                        "Saloon",
+                        ItemId::SALAD.with_count(20),
+                    )
+                    .include_stored_items("Farm"),
+                )
         } else if current_day >= 6 && should_buy_iridium_rod {
             stack
                 .then(HarvestCropsGoal::new())

@@ -542,6 +542,27 @@ impl PlantCropsGoal {
         Ok(())
     }
 
+    /// In order to craft all the required scarecrows, how much wood
+    /// should we collect?
+    pub fn required_wood(
+        &mut self,
+        game_state: &GameState,
+    ) -> Result<usize, Error> {
+        self.fill_plan(game_state)?;
+        let current: usize = game_state
+            .iter_accessible_items()?
+            .filter(|item| item.id == ItemId::SCARECROW)
+            .map(|item| item.count)
+            .sum();
+        let required: usize = self
+            .iter_required_items(game_state)?
+            .filter(|(id, _)| **id == ItemId::SCARECROW)
+            .map(|(_, count)| count)
+            .sum();
+
+        Ok(required.saturating_sub(current) * 50)
+    }
+
     /// Count the number of each item is required to complete the
     /// planned planting of the farm.
     ///
