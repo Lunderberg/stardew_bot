@@ -417,7 +417,7 @@ impl BotGoal for FirstDay {
             let opt_tree = farm
                 .pathfinding(&game_state.statics)
                 .include_border(true)
-                .allow_chair_jump()
+                .allow_chair_jump(true)
                 .iter_dijkstra_forward(search_from)
                 .map(|(tile, _)| tile)
                 .find(|tile| trees.contains(tile));
@@ -550,7 +550,7 @@ impl CollectCoal {
         let opt_tile = farm
             .pathfinding(&game_state.statics)
             .include_border(true)
-            .allow_chair_jump()
+            .allow_chair_jump(true)
             .iter_dijkstra_forward(search_from)
             .map(|(tile, _)| tile)
             .find(|tile| coal_rocks.contains(tile));

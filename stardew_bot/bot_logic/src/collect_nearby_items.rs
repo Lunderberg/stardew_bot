@@ -263,7 +263,7 @@ impl PickUpCluster {
         let player_tile = game_state.player.tile();
         let reachable = loc
             .pathfinding(&game_state.statics)
-            .allow_chair_jump()
+            .allow_chair_jump(true)
             .reachable(player_tile);
 
         let iter = loc

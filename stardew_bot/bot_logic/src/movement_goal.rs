@@ -30,6 +30,11 @@ use super::{
 /// be overridden for a goal using `MovementGoal::with_tolerance`.
 const WAYPOINT_TOLERANCE: f32 = 0.3;
 
+/// When to stop chair-jumping.  If we keep chair-jumping after this
+/// point, we run the risk of leaving the chair behind at the end of
+/// the day.
+const STOP_CHAIR_JUMPING: Timestamp = Timestamp::new(2550);
+
 pub struct MovementGoal {
     target_room: String,
     target_position: Vector<f32>,
@@ -78,7 +83,7 @@ pub struct LocalMovementGoal {
     /// A lookup specifying the next movement to be made given the
     /// tile on which the player is standing, along with the game tick
     /// on which the plan was made.
-    direction_map: Option<(TileMap<PathStep>, i32)>,
+    direction_map: Option<(TileMap<PathStep>, i32, bool)>,
 
     /// A lookup of breakable objects, to avoid per-frame iteration
     /// over all objects in the location.
@@ -168,7 +173,7 @@ impl GraphSearch<RoomSearchNode> for ConnectedRoomGraph<'_> {
                     .pathfinding(self.statics)
                     .clear_breakables(self.clear_breakables)
                     .craftable_clearing_cost(100)
-                    .allow_chair_jump()
+                    .allow_chair_jump(true)
                     .reachable(node.current_pos);
 
                 let is_on_warp = loc
@@ -661,7 +666,9 @@ impl LocalMovementGoal {
         let map = location
             .pathfinding(&game_state.statics)
             .clear_breakables(self.can_clear_breakables(game_state))
-            .allow_chair_jump()
+            .allow_chair_jump(
+                game_state.globals.in_game_time < STOP_CHAIR_JUMPING,
+            )
             .npc_proximity_cost(300)
             .include_border(self.prefer_adjacent_tile)
             .direction_map(target_tile);
@@ -692,7 +699,7 @@ impl LocalMovementGoal {
         let player_tile = player.tile();
         let target_tile = self.target_position.as_tile();
 
-        let map = self.direction_map.as_ref().map(|(map, _)| map).expect(
+        let map = self.direction_map.as_ref().map(|(map, _, _)| map).expect(
             "Should populate direction map before calling choose_chair_jump",
         );
 
@@ -871,21 +878,27 @@ impl BotGoal for LocalMovementGoal {
             self.direction_map = None;
         }
 
-        if let Some((_, tick)) = &self.direction_map
-            && tick + 600 < game_state.globals.game_tick
+        if let Some((_, tick, made_earlier)) = &self.direction_map
+            && (tick + 600 < game_state.globals.game_tick
+                || (*made_earlier
+                    && game_state.globals.in_game_time >= STOP_CHAIR_JUMPING))
         {
             self.direction_map = None;
         }
 
         if self.direction_map.is_none() {
             let map = self.generate_plan(game_state)?;
-            self.direction_map = Some((map, game_state.globals.game_tick));
+            self.direction_map = Some((
+                map,
+                game_state.globals.game_tick,
+                game_state.globals.in_game_time < STOP_CHAIR_JUMPING,
+            ));
         }
 
         let map = self
             .direction_map
             .as_ref()
-            .map(|(map, _)| map)
+            .map(|(map, _, _)| map)
             .expect("Just populated direction map");
 
         let player_tile = player.tile();
@@ -1207,7 +1220,7 @@ impl ChairJumpGoal {
         let location = game_state.current_room()?;
         let chair_tile = self.chair_jump.chair_tile;
 
-        if game_state.globals.in_game_time >= Timestamp::new(2550) {
+        if game_state.globals.in_game_time >= STOP_CHAIR_JUMPING {
             // If the day ends while the chair is placed down, we
             // don't start the next day with it.  Therefore, disable
             // chair-jumps in the last 10 minutes of the day.

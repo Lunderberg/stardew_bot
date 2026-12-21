@@ -12,7 +12,7 @@ pub struct TimeDelta {
 }
 
 impl Timestamp {
-    pub fn new(timestamp: i32) -> Self {
+    pub const fn new(timestamp: i32) -> Self {
         Self(timestamp)
     }
 

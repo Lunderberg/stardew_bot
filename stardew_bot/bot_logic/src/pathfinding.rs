@@ -370,10 +370,14 @@ impl<'a> Pathfinding<'a> {
         }
     }
 
-    pub fn allow_chair_jump(self) -> Self {
+    pub fn allow_chair_jump(self, allow_chair_jump: bool) -> Self {
         Self {
             movement_rules: MovementRules {
-                kind: MovementKind::ChairJump,
+                kind: if allow_chair_jump {
+                    MovementKind::ChairJump
+                } else {
+                    MovementKind::UnblockedDiagonals
+                },
                 ..self.movement_rules
             },
 
