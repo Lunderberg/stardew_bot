@@ -214,6 +214,8 @@ impl ItemId {
     pub const CATFISH: Self = Self::new_const("(O)143");
     pub const EEL: Self = Self::new_const("(O)148");
 
+    pub const CRAB_POT: Self = Self::new_const("(O)710");
+
     pub const CLAM: Self = Self::new_const("(O)372");
     pub const LOBSTER: Self = Self::new_const("(O)715");
     pub const CRAYFISH: Self = Self::new_const("(O)716");
@@ -224,6 +226,17 @@ impl ItemId {
     pub const SNAIL: Self = Self::new_const("(O)721");
     pub const PERIWINKLE: Self = Self::new_const("(O)722");
     pub const OYSTER: Self = Self::new_const("(O)723");
+    pub const CRAB_POT_OCEAN: [Self; 7] = [
+        Self::CLAM,
+        Self::LOBSTER,
+        Self::OYSTER,
+        Self::CRAB,
+        Self::COCKLE,
+        Self::MUSSEL,
+        Self::SHRIMP,
+    ];
+    pub const CRAB_POT_FRESHWATER: [Self; 3] =
+        [Self::SNAIL, Self::PERIWINKLE, Self::CRAYFISH];
 
     pub const SALAD: Self = Self::new_const("(O)196");
     pub const COOKIES: Self = Self::new_const("(O)223");
@@ -441,6 +454,8 @@ impl ItemId {
             1800
         } else if *self == ItemId::IRIDIUM_ROD {
             7500
+        } else if *self == ItemId::CRAB_POT {
+            1500
         } else if *self == ItemId::BAIT {
             5
         } else {

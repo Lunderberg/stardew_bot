@@ -576,6 +576,26 @@ impl Bundle {
             })
     }
 
+    pub fn iter_remaining_items<'a>(
+        &'a self,
+        flags: &'a [bool],
+    ) -> impl Iterator<Item = &'a Item> + 'a {
+        let num_done = flags.iter().filter(|done| **done).count();
+        (num_done < self.num_required)
+            .then(|| {
+                self.ingredients
+                    .iter()
+                    .zip(flags)
+                    .filter(|(_, done)| !**done)
+                    .filter_map(|(ingredient, _)| match ingredient {
+                        BundleIngredient::Item(item) => Some(item),
+                        BundleIngredient::Gold(_) => None,
+                    })
+            })
+            .into_iter()
+            .flatten()
+    }
+
     pub fn num_bundles_to_unlock(&self) -> usize {
         match self.community_center_room.as_str() {
             "Crafts Room" => 0,

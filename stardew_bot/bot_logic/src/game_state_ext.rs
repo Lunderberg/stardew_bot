@@ -4,8 +4,8 @@ use geometry::Vector;
 use itertools::Itertools as _;
 
 use game_state::{
-    BundleIngredient, GameState, Item, ItemCategory, ItemId, Location,
-    ObjectKind, Quality, ResourceClumpKind, ShopMenu, StaticState,
+    GameState, Item, ItemCategory, ItemId, Location, ObjectKind, Quality,
+    ResourceClumpKind, ShopMenu, StaticState,
 };
 
 use crate::{
@@ -143,18 +143,9 @@ impl GameStateExt for GameState {
 
                 let num_done = flags.iter().map(|b| *b as usize).sum::<usize>();
                 (num_done < bundle.num_required).then(|| {
-                    bundle
-                        .ingredients
-                        .iter()
-                        .zip(flags)
-                        .filter(|(_, done)| !**done)
-                        .filter_map(|(ingredient, _)| match ingredient {
-                            BundleIngredient::Item(item) => Some(item),
-                            BundleIngredient::Gold(_) => None,
-                        })
-                        .map(|item| {
-                            (bundle.name.as_str(), &item.id, item.count)
-                        })
+                    bundle.iter_remaining_items(flags).map(|item| {
+                        (bundle.name.as_str(), &item.id, item.count)
+                    })
                 })
             })
             .flatten();

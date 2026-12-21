@@ -1,7 +1,7 @@
 use crate::{
-    EggFestival, Error, GiveGiftGoal, PickUpUpgradedTool, SecondDay,
-    SellForCashGoal, StepCountForLuck, TurnInBundlesGoal, UpgradeBackpackGoal,
-    UpgradeFishingRodGoal, UpgradeToolGoal,
+    EggFestival, Error, GiveGiftGoal, ManageCrabPots, PickUpUpgradedTool,
+    SecondDay, SellForCashGoal, StepCountForLuck, TurnInBundlesGoal,
+    UpgradeBackpackGoal, UpgradeFishingRodGoal, UpgradeToolGoal,
 };
 use game_state::{GameState, ItemCategory, ItemId, Quality};
 
@@ -291,13 +291,7 @@ impl BotGoal for GenericDay {
                         .with_count(plant_crops.required_wood(game_state)?),
                 ))
                 .then(plant_crops.clone().only_buy_missing_seeds())
-                .then_if(
-                    ForagingGoal::new().location("Beach"),
-                    game_state
-                        .iter_accessible_items()?
-                        .all(|item| item.id != ItemId::BAIT_MAKER),
-                )
-                .then(plant_crops.clone())
+                .then(ManageCrabPots::new().for_bundles(true))
                 .then(
                     BuyFromMerchantGoal::new(
                         "Saloon",
@@ -305,6 +299,14 @@ impl BotGoal for GenericDay {
                     )
                     .include_stored_items("Farm"),
                 )
+                .then_if(
+                    ForagingGoal::new().location("Beach"),
+                    game_state
+                        .iter_accessible_items()?
+                        .all(|item| item.id != ItemId::BAIT_MAKER),
+                )
+                .then(plant_crops.clone())
+                .then(MineDelvingGoal::new())
         } else if current_day >= 6 && should_buy_iridium_rod {
             stack
                 .then(HarvestCropsGoal::new())

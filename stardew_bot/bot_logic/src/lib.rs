@@ -183,3 +183,6 @@ pub use egg_festival::*;
 
 mod equip_gear;
 pub use equip_gear::*;
+
+mod manage_crab_pots;
+pub use manage_crab_pots::*;
