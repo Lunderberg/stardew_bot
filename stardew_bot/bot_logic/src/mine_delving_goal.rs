@@ -340,11 +340,7 @@ impl MineDelvingGoal {
             .cloned()
             .unwrap_or(0);
 
-        let reached_bottom =
-            game_state.globals.lowest_mine_level_reached >= 120;
-
-        Ok(!currently_in_mines
-            && (current_day < 5 || reached_bottom || after_stop_time))
+        Ok(!currently_in_mines && (current_day < 5 || after_stop_time))
     }
 
     fn start_smelting(
@@ -467,23 +463,26 @@ impl MineDelvingGoal {
         let get_count =
             |item: &ItemId| -> usize { items.get(item).cloned().unwrap_or(0) };
 
+        let reached_bottom =
+            game_state.globals.lowest_mine_level_reached >= 120;
+
         let opt_region_for_bundle = game_state
             .iter_reserved_items()?
             .filter(|(id, num_required)| get_count(id) < *num_required)
             .filter_map(|(id, _)| {
-                if id == &ItemId::SOLAR_ESSENCE {
-                    Some(MiningRegion::Gold)
-                } else if id == &ItemId::VOID_ESSENCE {
-                    Some(MiningRegion::Gold)
-                } else if id == &ItemId::REFINED_QUARTZ {
-                    Some(MiningRegion::Gold)
-                } else if id == &ItemId::FIRE_QUARTZ {
-                    Some(MiningRegion::Gold)
-                } else if id == &ItemId::GOLD_BAR {
-                    Some(MiningRegion::Gold)
-                } else {
-                    None
-                }
+                [
+                    Some(ItemId::SOLAR_ESSENCE),
+                    Some(ItemId::VOID_ESSENCE),
+                    Some(ItemId::REFINED_QUARTZ),
+                    Some(ItemId::FIRE_QUARTZ),
+                    Some(ItemId::GOLD_BAR),
+                    (!reached_bottom).then(|| ItemId::RUBY),
+                    (!reached_bottom).then(|| ItemId::EMERALD),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|gold_region_id| *id == gold_region_id)
+                .then(|| MiningRegion::Gold)
             })
             .min();
 
@@ -699,6 +698,8 @@ impl MineDelvingGoal {
             let predictor = MineLevelPredictor::new(game_state);
             (elevator_depth..elevator_depth + 5)
                 .any(|level| !predictor.predict(level).is_infested())
+                && !(80..85)
+                    .any(|level| !predictor.predict(level).is_infested())
         } {
             80
         } else if elevator_depth < 120 {

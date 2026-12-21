@@ -290,6 +290,9 @@ impl ItemId {
     pub const FROZEN_TEAR: Self = Self::new_const("(O)84");
     pub const FIRE_QUARTZ: Self = Self::new_const("(O)82");
 
+    pub const EMERALD: Self = Self::new_const("(O)60");
+    pub const RUBY: Self = Self::new_const("(O)64");
+
     pub const COPPER_BAR: Self = Self::new_const("(O)334");
     pub const IRON_BAR: Self = Self::new_const("(O)335");
     pub const GOLD_BAR: Self = Self::new_const("(O)336");
