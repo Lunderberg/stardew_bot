@@ -1474,6 +1474,23 @@ impl MineSingleLevel {
             self.plan.take();
         }
 
+        let incorrect_monster_count = self
+            .plan
+            .as_ref()
+            .map(|plan| {
+                let num_monsters = loc.characters.len();
+                let num_expected = plan
+                    .steps
+                    .iter()
+                    .filter(|step| matches!(step, PlannedStep::Enemy(_)))
+                    .count();
+                self.is_infested(loc) && num_monsters != num_expected
+            })
+            .unwrap_or(false);
+        if incorrect_monster_count {
+            self.plan.take();
+        }
+
         if let Some(plan) = &mut self.plan {
             while let Some(next) = plan.steps.last_mut() {
                 let is_present = match next {
