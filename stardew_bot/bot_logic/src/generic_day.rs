@@ -295,7 +295,7 @@ impl BotGoal for GenericDay {
                 .then(
                     BuyFromMerchantGoal::new(
                         "Saloon",
-                        ItemId::SALAD.with_count(20),
+                        ItemId::SALAD.with_count(30),
                     )
                     .include_stored_items("Farm"),
                 )
@@ -356,6 +356,7 @@ impl BotGoal for GenericDay {
                 .then(HarvestCropsGoal::new())
                 .then(plant_crops)
                 .then(WaterCropsGoal::new())
+                .then(ManageCrabPots::new().for_bundles(true))
                 .then_if(ExpandTreeFarm::new(), current_day % 2 == 0)
                 .then(MineDelvingGoal::new())
         } else {

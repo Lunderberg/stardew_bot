@@ -479,6 +479,8 @@ impl MineDelvingGoal {
                     Some(MiningRegion::Gold)
                 } else if id == &ItemId::FIRE_QUARTZ {
                     Some(MiningRegion::Gold)
+                } else if id == &ItemId::GOLD_BAR {
+                    Some(MiningRegion::Gold)
                 } else {
                     None
                 }
