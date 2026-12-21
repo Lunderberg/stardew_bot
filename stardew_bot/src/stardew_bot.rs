@@ -589,6 +589,36 @@ impl StardewBot {
         Ok(())
     }
 
+    pub fn show_crab_pot_prediction(&self) -> Result<(), Error> {
+        use bot_logic::predictors::CrabPotPredictor;
+
+        let game_state = self
+            .tui_globals
+            .get::<GameState>()
+            .expect("Globals should always contain a GameState");
+        let predictor = CrabPotPredictor::new(game_state);
+
+        game_state
+            .locations
+            .iter()
+            .filter(|loc| loc.name == "Beach")
+            .flat_map(|loc| {
+                loc.objects
+                    .iter()
+                    .filter(|obj| obj.kind.as_crab_pot().is_some())
+                    .map(move |obj| (loc, obj.tile))
+            })
+            .for_each(|(loc, tile)| {
+                let prediction = predictor.predict(loc, tile);
+                println!(
+                    "At {tile}, predicting {}",
+                    prediction.pretty_print(&game_state.statics.object_data)
+                );
+            });
+
+        Ok(())
+    }
+
     pub fn run(&mut self) -> Result<(), Error> {
         use crossterm::event;
 

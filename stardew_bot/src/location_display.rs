@@ -264,6 +264,7 @@ impl<'a> DrawableGameLocation<'a> {
                         Some(Color::Rgb(133, 74, 5))
                     }
                     ObjectKind::Grass => Some(Color::Rgb(10, 80, 10)),
+                    ObjectKind::CrabPot(_) => Some(Color::Rgb(80, 80, 0)),
 
                     ObjectKind::Torch => None,
                     ObjectKind::Sprinkler(_) => None,

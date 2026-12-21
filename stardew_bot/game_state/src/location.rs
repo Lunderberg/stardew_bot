@@ -216,6 +216,13 @@ pub enum CropPhase {
     Regrowing,
 }
 
+/// A crab pot that has been placed down
+#[derive(Debug, Clone)]
+pub struct CrabPot {
+    pub bait: Option<Item>,
+    pub held_item: Option<Item>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Chest {
     /// The contents of the chest.
@@ -390,6 +397,9 @@ pub enum ObjectKind {
 
     /// A placable torch
     Torch,
+
+    /// A crab pot
+    CrabPot(CrabPot),
 
     /// A tile that contains an unknown object or terrain feature
     /// whose name is known, but for which unpacking has not yet been
@@ -748,6 +758,16 @@ impl Location {
                 };
 
                 ObjectKind::HoeDirt(HoeDirt { is_watered, crop })
+            },
+        )?;
+
+        graph.named_native_function(
+            "new_crab_pot",
+            |opt_bait: Option<&Item>, opt_held_item: Option<&Item>| {
+                ObjectKind::CrabPot(CrabPot {
+                    bait: opt_bait.cloned(),
+                    held_item: opt_held_item.cloned(),
+                })
             },
         )?;
 
@@ -1576,6 +1596,7 @@ impl Location {
                         };
 
                         let chest = obj.as::<StardewValley.Objects.Chest>();
+                        let crab_pot = obj.as::<StardewValley.Objects.CrabPot>();
 
                         let category = obj.category.value;
                         let sheet_index = obj.parentSheetIndex.value;
@@ -1596,6 +1617,15 @@ impl Location {
                                 special_kind,
                                 is_opening,
                             )
+
+                        } else if crab_pot.is_some() {
+                            let bait = read_base_item(crab_pot.bait.value);
+                            let held_item = read_base_item(crab_pot.heldObject.value);
+                            new_crab_pot(
+                                bait,
+                                held_item,
+                            )
+
                         } else if category == -999i32 {
                             new_litter_kind(name, id)
                         } else if category == -2i32 {
@@ -2908,6 +2938,7 @@ impl ObjectKind {
             ObjectKind::Sprinkler(_)
             | ObjectKind::Scarecrow
             | ObjectKind::MineBarrel
+            | ObjectKind::CrabPot(_)
             | ObjectKind::CraftingMachine(_)
             | ObjectKind::MineLadderUp
             | ObjectKind::MineLadderDown
@@ -2922,6 +2953,13 @@ impl ObjectKind {
     pub fn as_hoe_dirt(&self) -> Option<&HoeDirt> {
         match self {
             ObjectKind::HoeDirt(hoe_dirt) => Some(hoe_dirt),
+            _ => None,
+        }
+    }
+
+    pub fn as_crab_pot(&self) -> Option<&CrabPot> {
+        match self {
+            ObjectKind::CrabPot(crab_pot) => Some(crab_pot),
             _ => None,
         }
     }
@@ -3438,6 +3476,7 @@ impl std::fmt::Display for ObjectKind {
             Self::MineBarrel => write!(f, "MineBarrel"),
             Self::CraftingMachine(machine) => write!(f, "{machine}"),
             Self::Torch => write!(f, "Torch"),
+            Self::CrabPot(crab_pot) => write!(f, "{crab_pot}"),
             Self::Scarecrow => write!(f, "Scarecrow"),
             Self::Sprinkler(sprinkler) => write!(f, "{sprinkler}"),
 
@@ -3518,6 +3557,18 @@ impl std::fmt::Display for Sprinkler {
             Sprinkler::Regular => write!(f, "RegularSprinkler"),
             Sprinkler::Quality => write!(f, "QualitySprinkler"),
             Sprinkler::Iridium => write!(f, "IridiumSprinkler"),
+        }
+    }
+}
+
+impl std::fmt::Display for CrabPot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(bait) = &self.bait {
+            writeln!(f, "CrabPot(bait={bait})")
+        } else if let Some(held_item) = &self.held_item {
+            writeln!(f, "CrabPot(caught={held_item})")
+        } else {
+            writeln!(f, "CrabPot(empty)")
         }
     }
 }

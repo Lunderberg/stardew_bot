@@ -222,6 +222,7 @@ impl PlantCropsGoal {
                 | ObjectKind::MineCartCoal
                 | ObjectKind::MineBarrel
                 | ObjectKind::CraftingMachine(_)
+                | ObjectKind::CrabPot(_)
                 | ObjectKind::Other { .. }
                 | ObjectKind::Unknown => {
                     panic!("Planned farming tile should not contain {current}.")

@@ -18,3 +18,6 @@ pub use mine_level_rng::*;
 
 mod mine_stone_rng;
 pub use mine_stone_rng::*;
+
+mod crab_pot_rng;
+pub use crab_pot_rng::*;

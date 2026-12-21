@@ -203,6 +203,7 @@ impl ItemId {
     pub const IRIDIUM_ROD: Self = Self::new_const("(T)IridiumRod");
 
     pub const BAIT: Self = Self::new_const("(O)685");
+    pub const WILD_BAIT: Self = Self::new_const("(O)774");
     pub const DELUXE_BAIT: Self = Self::new_const("(O)DeluxeBait");
     pub const TARGETED_BAIT: Self = Self::new_const("(O)SpecificBait");
 
@@ -212,6 +213,17 @@ impl ItemId {
 
     pub const CATFISH: Self = Self::new_const("(O)143");
     pub const EEL: Self = Self::new_const("(O)148");
+
+    pub const CLAM: Self = Self::new_const("(O)372");
+    pub const LOBSTER: Self = Self::new_const("(O)715");
+    pub const CRAYFISH: Self = Self::new_const("(O)716");
+    pub const CRAB: Self = Self::new_const("(O)717");
+    pub const COCKLE: Self = Self::new_const("(O)718");
+    pub const MUSSEL: Self = Self::new_const("(O)719");
+    pub const SHRIMP: Self = Self::new_const("(O)720");
+    pub const SNAIL: Self = Self::new_const("(O)721");
+    pub const PERIWINKLE: Self = Self::new_const("(O)722");
+    pub const OYSTER: Self = Self::new_const("(O)723");
 
     pub const SALAD: Self = Self::new_const("(O)196");
     pub const COOKIES: Self = Self::new_const("(O)223");

@@ -26,6 +26,9 @@ struct Arguments {
 
     #[structopt(long = "--predict-bubbles")]
     predict_bubbles: bool,
+
+    #[structopt(long = "--predict-crab-pots")]
+    predict_crab_pots: bool,
 }
 
 fn main() -> Result<(), Error> {
@@ -46,6 +49,8 @@ fn main() -> Result<(), Error> {
         bot.show_garbage_can_prediction(num_days)?;
     } else if args.predict_bubbles {
         bot.show_bubble_prediction()?;
+    } else if args.predict_crab_pots {
+        bot.show_crab_pot_prediction()?;
     } else {
         bot.run()?;
     }

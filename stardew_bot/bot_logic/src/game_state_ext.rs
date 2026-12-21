@@ -311,6 +311,7 @@ impl ObjectKindExt for ObjectKind {
             | ObjectKind::HoeDirt(_)
             | ObjectKind::Chest(_)
             | ObjectKind::CraftingMachine(_)
+            | ObjectKind::CrabPot(_)
             | ObjectKind::Other { .. }
             | ObjectKind::Unknown => None,
         }
