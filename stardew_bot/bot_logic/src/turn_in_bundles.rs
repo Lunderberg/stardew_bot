@@ -128,7 +128,7 @@ impl TurnInBundlesGoal {
                     .map(|(id, count)| id.with_count(count))
                     .map(move |item| (bundle, item))
             })
-            .take(num_inventory_slots);
+            .take(num_inventory_slots.saturating_sub(1));
 
         Ok(iter)
     }
