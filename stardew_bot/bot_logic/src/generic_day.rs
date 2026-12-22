@@ -96,6 +96,10 @@ impl BotGoal for GenericDay {
             .count()
             >= plant_crops.num_seeds() * 9 / 10;
 
+        // Day13 is when we try to buy as many strawberry seeds as
+        // possible, and also unlock the Vault.  So Day12 is when we
+        // should wrap up as many money-making schemes as possible.
+        let need_cash = current_day == 12;
 
         let stack = LogicStack::new()
             .then(CheckAllMail)
@@ -161,23 +165,28 @@ impl BotGoal for GenericDay {
                 .then(ShipMostFishGoal::new())
                 .then(MineDelvingGoal::new())
         } else if current_day >= 6 && game_state.player.tool_ready_for_pickup {
+            let mine_delving = MineDelvingGoal::new();
             stack
                 .then(HarvestCropsGoal::new())
                 .then(plant_crops)
-                .then(ClearFarmGoal::new().stop_time(1030))
-                .then(
-                    InventoryGoal::empty()
+                .then_if(ClearFarmGoal::new().stop_time(1030), need_cash)
+                .then(mine_delving.prepare_at_farm(game_state)?)
+                .then_if(
+                    InventoryGoal::current()
                         .with(ItemId::HOE)
                         .with(ItemId::GEODE.with_count(1000))
                         .with(ItemId::FROZEN_GEODE.with_count(1000))
                         .with(ItemId::MAGMA_GEODE.with_count(1000))
-                        .with(ItemId::OMNI_GEODE.with_count(1000))
-                        .with_exactly(
-                            ItemId::PARSNIP
-                                .with_quality(Quality::Gold)
-                                .with_count(need_early_battery as usize),
-                        )
-                        .stamina_recovery_slots(1),
+                        .with(ItemId::OMNI_GEODE.with_count(1000)),
+                    need_cash,
+                )
+                .then_if(
+                    InventoryGoal::current().with_exactly(
+                        ItemId::PARSNIP
+                            .with_quality(Quality::Gold)
+                            .with_count(need_early_battery as usize),
+                    ),
+                    need_early_battery,
                 )
                 .then_if(
                     GiveGiftGoal::new(
@@ -187,11 +196,15 @@ impl BotGoal for GenericDay {
                     need_early_battery,
                 )
                 .then(PickUpUpgradedTool::new())
-                .then(GeodeCrackingGoal::new().sell_minerals(true))
+                .then_if(
+                    GeodeCrackingGoal::new().sell_minerals(true),
+                    need_cash,
+                )
                 .then(BuyFromMerchantGoal::new(
                     "Saloon",
                     ItemId::SALAD.with_count(20),
                 ))
+                .then(mine_delving)
         } else if current_day == 13 {
             stack
                 .then(ExpandTreeFarm::new())
@@ -367,7 +380,7 @@ impl BotGoal for GenericDay {
                 // Sell items in order to have enough cash for strawberry
                 // seeds at the egg festival.
                 SellForCashGoal::new(40000),
-                current_day == 12,
+                need_cash,
             )
             .then_if(
                 // If a rainy day has time after catfish, try to get

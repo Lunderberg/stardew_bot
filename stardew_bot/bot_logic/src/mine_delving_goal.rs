@@ -343,6 +343,61 @@ impl MineDelvingGoal {
         Ok(!currently_in_mines && (current_day < 5 || after_stop_time))
     }
 
+    pub fn prepare_at_farm(
+        &self,
+        game_state: &GameState,
+    ) -> Result<InventoryGoal, Error> {
+        // Bring enough wood to make two storage chests at the
+        // mines.  If the mines already have two storage chests,
+        // or if the first storage chest contains wood to craft
+        // the second, no need to bring wood along.
+        let mines = game_state.get_room("Mine")?;
+
+        let currently_stored_in_mines = mines
+            .iter_stored_items()
+            .map(|item| (&item.id, item.count))
+            .into_grouping_map()
+            .sum();
+
+        let wood_from_crafted_chests = 50
+            * mines
+                .objects
+                .iter()
+                .filter_map(|obj| obj.kind.as_chest())
+                .count();
+
+        let iter_items_to_transfer = [
+            ItemId::WOOD
+                .with_count(100usize.saturating_sub(wood_from_crafted_chests)),
+            ItemId::STONE.with_count(1000),
+            ItemId::COAL.with_count(100),
+            ItemId::COPPER_ORE.with_count(1000),
+            ItemId::COPPER_BAR.with_count(1000),
+            ItemId::IRON_ORE.with_count(1000),
+            ItemId::IRON_BAR.with_count(1000),
+            ItemId::GOLD_ORE.with_count(1000),
+            ItemId::FURNACE.with_count(1000),
+        ]
+        .into_iter()
+        .map(|item| {
+            if let Some(num_current) = currently_stored_in_mines.get(&item.id) {
+                let new_count = item.count.saturating_sub(*num_current);
+                item.with_count(new_count)
+            } else {
+                item
+            }
+        })
+        .filter(|item| item.count > 0);
+
+        let prepare = InventoryGoal::new(!self.keep_previous_inventory)
+            .with(game_state.current_pickaxe()?.cloned())
+            .with(ItemId::HOE)
+            .with_exactly(iter_items_to_transfer)
+            .stamina_recovery_slots(6)
+            .with_weapon();
+        Ok(prepare)
+    }
+
     fn start_smelting(
         &self,
         game_state: &GameState,
@@ -831,58 +886,7 @@ impl BotGoal for MineDelvingGoal {
 
         let current_room = game_state.current_room()?;
         if current_room.name == "Farm" || current_room.name == "FarmHouse" {
-            // Bring enough wood to make two storage chests at the
-            // mines.  If the mines already have two storage chests,
-            // or if the first storage chest contains wood to craft
-            // the second, no need to bring wood along.
-            let mines = game_state.get_room("Mine")?;
-
-            let currently_stored_in_mines = mines
-                .iter_stored_items()
-                .map(|item| (&item.id, item.count))
-                .into_grouping_map()
-                .sum();
-
-            let wood_from_crafted_chests = 50
-                * mines
-                    .objects
-                    .iter()
-                    .filter_map(|obj| obj.kind.as_chest())
-                    .count();
-
-            let iter_items_to_transfer = [
-                ItemId::WOOD.with_count(
-                    100usize.saturating_sub(wood_from_crafted_chests),
-                ),
-                ItemId::STONE.with_count(1000),
-                ItemId::COAL.with_count(100),
-                ItemId::COPPER_ORE.with_count(1000),
-                ItemId::COPPER_BAR.with_count(1000),
-                ItemId::IRON_ORE.with_count(1000),
-                ItemId::IRON_BAR.with_count(1000),
-                ItemId::GOLD_ORE.with_count(1000),
-                ItemId::FURNACE.with_count(1000),
-            ]
-            .into_iter()
-            .map(|item| {
-                if let Some(num_current) =
-                    currently_stored_in_mines.get(&item.id)
-                {
-                    let new_count = item.count.saturating_sub(*num_current);
-                    item.with_count(new_count)
-                } else {
-                    item
-                }
-            })
-            .filter(|item| item.count > 0);
-
-            let prepare = InventoryGoal::new(!self.keep_previous_inventory)
-                .with(game_state.current_pickaxe()?.cloned())
-                .with(ItemId::HOE)
-                .with_exactly(iter_items_to_transfer)
-                .stamina_recovery_slots(6)
-                .with_weapon();
-
+            let prepare = self.prepare_at_farm(game_state)?;
             if !prepare.is_completed(game_state)? {
                 return Ok(prepare.into());
             }
