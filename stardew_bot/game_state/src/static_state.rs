@@ -633,7 +633,7 @@ impl Bundle {
             "Crafts Room" => Some(Vector::new(14, 23)),
             "Pantry" => Some(Vector::new(14, 5)),
             "Fish Tank" => Some(Vector::new(40, 10)),
-            "Bulletin Board" => Some(Vector::new(46, 11)),
+            "Bulletin Board" => Some(Vector::new(46, 12)),
             "Boiler Room" => Some(Vector::new(63, 14)),
             "Vault" => Some(Vector::new(55, 6)),
             _ => None,
