@@ -453,7 +453,11 @@ impl PlantCropsGoal {
                 .filter(|(_, (_, opt_seed))| opt_seed.is_none())
                 .map(|(i, (tile, _))| (i, *tile))
                 .sorted_by_key(|(_, tile)| {
-                    let quality = predictor.predict(*tile);
+                    let quality = if seed.count < 100 {
+                        predictor.predict(*tile)
+                    } else {
+                        Quality::Normal
+                    };
                     let dist = distance_to_water
                         .get_opt(*tile)
                         .cloned()
