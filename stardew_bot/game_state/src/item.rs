@@ -421,6 +421,12 @@ impl ItemId {
             ]
         } else if self == &ItemId::CHERRY_BOMB {
             [Some((ItemId::COPPER_ORE, 4)), Some((ItemId::COAL, 1)), None]
+        } else if self == &ItemId::GLOWSTONE_RING {
+            [
+                Some((ItemId::IRON_BAR, 5)),
+                Some((ItemId::SOLAR_ESSENCE, 5)),
+                None,
+            ]
         } else {
             return None;
         };

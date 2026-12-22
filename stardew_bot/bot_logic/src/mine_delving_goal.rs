@@ -433,6 +433,40 @@ impl MineDelvingGoal {
         Ok((stack.len() > 1).then_some(stack))
     }
 
+    fn upgrade_equipment(
+        &self,
+        game_state: &GameState,
+    ) -> Result<Option<LogicStack>, Error> {
+        let has_max_magnetism =
+            game_state.player.magnetic_radius_tiles() >= 6.0;
+        if has_max_magnetism {
+            return Ok(None);
+        }
+
+        let current_day =
+            game_state.globals.get_stat("daysPlayed").unwrap_or(1);
+        if current_day <= 5 {
+            // We get the recipe at level 4 mining, so it wouldn't be
+            // available until after day 5.
+            return Ok(None);
+        }
+
+        let goal = InventoryGoal::current()
+            .room("Mine")
+            .with(ItemId::GLOWSTONE_RING)
+            .craft_missing(true);
+        if !goal.is_completed(game_state)? {
+            return Ok(Some(goal.into()));
+        }
+
+        let equip_gear = EquipGear::new();
+        if !equip_gear.is_completed(game_state) {
+            return Ok(Some(equip_gear.into()));
+        }
+
+        Ok(None)
+    }
+
     fn preferred_mining_region(
         &self,
         game_state: &GameState,
@@ -541,6 +575,10 @@ impl MineDelvingGoal {
     ) -> Result<Option<LogicStack>, Error> {
         if let Some(start_smelting) = self.start_smelting(game_state)? {
             return Ok(Some(start_smelting));
+        }
+
+        if let Some(upgrade) = self.upgrade_equipment(game_state)? {
+            return Ok(Some(upgrade));
         }
 
         let prepare = InventoryGoal::empty()
@@ -1253,6 +1291,8 @@ impl MineSingleLevel {
         })
         .transpose()?;
 
+        let has_max_magnetism =
+            game_state.player.magnetic_radius_tiles() >= 6.0;
         let iter_monsters = loc.characters.iter().filter_map(|character| {
             let dist = if let Some(missing_items) = &opt_missing_items {
                 if character.name == "Ghost" {
@@ -1267,6 +1307,13 @@ impl MineSingleLevel {
                     .item_drops
                     .iter()
                     .any(|drop| drop == &ItemId::COAL)
+                {
+                    1000
+                } else if character
+                    .item_drops
+                    .iter()
+                    .any(|drop| drop == &ItemId::SOLAR_ESSENCE)
+                    && !has_max_magnetism
                 {
                     1000
                 } else {
