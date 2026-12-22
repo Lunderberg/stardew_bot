@@ -3354,9 +3354,8 @@ impl MapTileSheets {
             .filter(|(_, action)| {
                 // Filter out some actions that are either handled
                 // elsewhere, such as warps and doors, or aren't worth
-                // tracking for now, such as messages.
+                // tracking for now.
                 [
-                    "Message",
                     "Letter",
                     "Warp",
                     "Door",
