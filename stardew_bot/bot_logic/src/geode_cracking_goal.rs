@@ -425,7 +425,7 @@ impl GeodePredictor {
                 let num_options = drop.item_list.len() as i32;
                 let index = rng.rand_in_range(0..num_options) as usize;
                 return statics
-                    .enrich_item(drop.item_list[index].clone().into());
+                    .enriched_item(drop.item_list[index].clone().into());
             }
         }
 
@@ -496,7 +496,7 @@ impl GeodePredictor {
         };
 
         statics
-            .enrich_item(ItemId::new(output_id).into())
+            .enriched_item(ItemId::new(output_id).into())
             .with_count(amount as usize)
     }
 }

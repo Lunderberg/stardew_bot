@@ -356,15 +356,36 @@ impl StaticState {
                     })
                     .collect();
 
-                StaticState {
+                let mut state = StaticState {
                     geode,
                     frozen_geode,
                     magma_geode,
                     omni_geode,
                     object_data,
                     crop_data,
-                    bundles: bundles.clone(),
-                }
+                    bundles: Default::default(),
+                };
+
+                state.bundles = bundles
+                    .iter()
+                    .cloned()
+                    .map(|mut bundle| {
+                        if let Some(reward) = &mut bundle.reward {
+                            state.enrich_item(reward);
+                        }
+                        for ingredient in bundle.ingredients.iter_mut() {
+                            match ingredient {
+                                BundleIngredient::Item(item) => {
+                                    state.enrich_item(item);
+                                }
+                                BundleIngredient::Gold(_) => {}
+                            }
+                        }
+                        bundle
+                    })
+                    .collect();
+
+                state
             },
         )?;
 
@@ -542,17 +563,17 @@ impl StaticState {
         Ok(func)
     }
 
-    pub fn enrich_item(&self, item: Item) -> Item {
+    pub fn enrich_item(&self, item: &mut Item) {
         if let Some(data) = self.object_data.get(&item.id) {
-            Item {
-                price: data.price,
-                edibility: data.edibility,
-                category: Some(data.category),
-                ..item
-            }
-        } else {
-            item
+            item.price = data.price;
+            item.edibility = data.edibility;
+            item.category = Some(data.category);
         }
+    }
+
+    pub fn enriched_item(&self, mut item: Item) -> Item {
+        self.enrich_item(&mut item);
+        item
     }
 
     pub fn get_crop(

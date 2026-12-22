@@ -494,7 +494,7 @@ impl InventoryGoal {
 
                     let full_item = game_state
                         .statics
-                        .enrich_item(item.clone().into())
+                        .enriched_item(item.clone().into())
                         .with_count(*count);
 
                     if is_desired_category(&full_item) {

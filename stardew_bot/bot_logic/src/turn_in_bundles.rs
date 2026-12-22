@@ -53,6 +53,7 @@ impl TurnInBundlesGoal {
             available.remove_item(&worst_quality, 1);
         }
 
+        let available_copy = available.clone();
         let num_inventory_slots = game_state.player.inventory.num_slots();
 
         let iter = game_state
@@ -99,7 +100,10 @@ impl TurnInBundlesGoal {
                 0usize,
                 |cumsum, (bundle, flags, num_completed, _, is_completable)| {
                     let prev_completed_bundles = *cumsum;
-                    if is_completable {
+                    if is_completable
+                        && prev_completed_bundles
+                            >= bundle.num_bundles_to_unlock()
+                    {
                         *cumsum += 1;
                     }
                     Some((bundle, flags, num_completed, prev_completed_bundles))
@@ -111,18 +115,22 @@ impl TurnInBundlesGoal {
             .filter(|(bundle, _, _, prev_completed_bundles)| {
                 *prev_completed_bundles >= bundle.num_bundles_to_unlock()
             })
-            .flat_map(move |(bundle, flags, _, _)| {
+            .flat_map(move |(bundle, flags, num_completed, _)| {
                 bundle
                     .iter_items()
                     .zip(flags)
                     .filter(|(_, done)| !**done)
-                    .map(move |(item, _)| (bundle, item))
+                    .map(|(item, _)| item)
+                    .filter(|item| available.item_count(&item.id) >= item.count)
+                    .sorted_by_key(|item| item.stack_price())
+                    .take(bundle.num_required - num_completed)
+                    .map(move |item| (bundle, item))
             })
             .flat_map(move |(bundle, item)| {
-                let num_available = available.item_count(&item.id);
+                let num_available = available_copy.item_count(&item.id);
 
                 let have_enough = num_available >= item.count;
-                available
+                available_copy
                     .iter_items_with_quality(item)
                     .filter(move |_| have_enough)
                     .map(|(id, count)| id.with_count(count))

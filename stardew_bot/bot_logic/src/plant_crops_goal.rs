@@ -626,7 +626,7 @@ impl PlantCropsGoal {
                 let item: Item = id.clone().into();
                 let item = item.with_count(count);
 
-                game_state.statics.enrich_item(item)
+                game_state.statics.enriched_item(item)
             })
             .filter(|item| matches!(item.category, Some(ItemCategory::Seed)))
             .map(|item| {
