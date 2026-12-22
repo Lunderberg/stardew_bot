@@ -1,4 +1,4 @@
-use game_state::{Bundle, GameState, Item, ItemId, Menu, Timestamp};
+use game_state::{Bundle, GameState, Item, ItemId, Menu};
 use itertools::Itertools as _;
 
 use crate::{
@@ -7,21 +7,56 @@ use crate::{
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
 
-pub struct TurnInBundlesGoal {
-    stop_time: Timestamp,
-}
-
-impl Default for TurnInBundlesGoal {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub struct TurnInBundlesGoal {}
 
 impl TurnInBundlesGoal {
     pub fn new() -> Self {
-        Self {
-            stop_time: 1100.into(),
-        }
+        Self {}
+    }
+
+    pub fn is_completed(&self, game_state: &GameState) -> Result<bool, Error> {
+        let can_donate = if game_state.player.room_name == "CommunityCenter" {
+            self.to_turn_in(game_state, true)?.next().is_some()
+        } else {
+            self.can_complete_room(game_state)?
+        };
+
+        Ok(!can_donate)
+    }
+
+    fn can_complete_room(&self, game_state: &GameState) -> Result<bool, Error> {
+        let remaining_bundles_per_room = game_state
+            .statics
+            .bundles
+            .iter()
+            .filter_map(|bundle| {
+                let flags =
+                    game_state.globals.bundles.get(&bundle.bundle_index)?;
+                let num_completed =
+                    flags.iter().map(|b| *b as usize).sum::<usize>();
+                (num_completed < bundle.num_required)
+                    .then(|| bundle.community_center_room.as_str())
+            })
+            .counts();
+
+        let completable_bundles_per_room = self
+            .to_turn_in(game_state, false)?
+            .map(|(bundle, _)| bundle)
+            .unique_by(|bundle| bundle.bundle_index)
+            .map(|bundle| bundle.community_center_room.as_str())
+            .counts();
+
+        let has_completable_room =
+            completable_bundles_per_room
+                .iter()
+                .any(|(room, completable)| {
+                    remaining_bundles_per_room
+                        .get(room)
+                        .map(|remaining| completable >= remaining)
+                        .unwrap_or(false)
+                });
+
+        Ok(has_completable_room)
     }
 
     fn to_turn_in<'a>(
@@ -140,10 +175,6 @@ impl TurnInBundlesGoal {
 
         Ok(iter)
     }
-
-    pub fn is_completed(&self, game_state: &GameState) -> Result<bool, Error> {
-        Ok(self.to_turn_in(game_state, false)?.next().is_none())
-    }
 }
 
 impl BotGoal for TurnInBundlesGoal {
@@ -167,7 +198,7 @@ impl BotGoal for TurnInBundlesGoal {
         };
 
         if game_state.player.room_name != "CommunityCenter" {
-            if game_state.globals.in_game_time >= self.stop_time {
+            if !self.can_complete_room(game_state)? {
                 return Ok(BotGoalResult::Completed);
             }
 

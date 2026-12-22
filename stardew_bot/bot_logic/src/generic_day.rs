@@ -96,15 +96,10 @@ impl BotGoal for GenericDay {
             .count()
             >= plant_crops.num_seeds() * 9 / 10;
 
-        let stack = LogicStack::new().then(CheckAllMail);
 
-        let stack = if current_day == 9 {
-            // TODO: Turn in bundles whenever a room may be completed,
-            // rather than hard-coding the day to turn in bundles.
-            stack.then(TurnInBundlesGoal::new())
-        } else {
-            stack
-        };
+        let stack = LogicStack::new()
+            .then(CheckAllMail)
+            .then(TurnInBundlesGoal::new());
 
         let stack = if current_day == 2 || !has_fishing_rod {
             stack
