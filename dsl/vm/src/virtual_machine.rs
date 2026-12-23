@@ -1134,6 +1134,7 @@ impl<'a> VMEvaluator<'a> {
     define_binary_op! {
         eval_mul,
         (NativeUInt(a), NativeUInt(b)) => a*b,
+        (I32(a), I32(b)) => a*b,
         (F32(a), F32(b)) => a*b,
         (F64(a), F64(b)) => a*b,
     }

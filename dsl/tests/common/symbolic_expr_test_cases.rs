@@ -28,7 +28,8 @@ macro_rules! generate_tests {
         $generator! { eval_if_else_with_condition_as_body }
         $generator! { eval_integer_addition }
         $generator! { eval_integer_literal }
-        $generator! { eval_integer_multiplication }
+        $generator! { eval_usize_multiplication }
+        $generator! { eval_i32_multiplication }
         $generator! { eval_integer_subtraction }
         $generator! { eval_iterator_chain_collect }
         $generator! { eval_iterator_collect }
@@ -154,7 +155,7 @@ pub fn eval_integer_subtraction(
     Ok(())
 }
 
-pub fn eval_integer_multiplication(
+pub fn eval_usize_multiplication(
     mut builder: impl Build<Error: Into<Error>>,
 ) -> Result<(), Error> {
     let mut graph = SymbolicGraph::new();
@@ -166,6 +167,21 @@ pub fn eval_integer_multiplication(
     let vm = builder.build(&graph)?;
     let result: usize = vm.local_eval().map_err(Into::into)?.try_into()?;
     assert_eq!(result, 5 * 7);
+    Ok(())
+}
+
+pub fn eval_i32_multiplication(
+    mut builder: impl Build<Error: Into<Error>>,
+) -> Result<(), Error> {
+    let mut graph = SymbolicGraph::new();
+    let prod = graph.mul(5i32, -7i32);
+    let func = graph.function_def(vec![], prod);
+    graph.name(func, "main")?;
+    graph.mark_extern_func(func)?;
+
+    let vm = builder.build(&graph)?;
+    let result: i32 = vm.local_eval().map_err(Into::into)?.try_into()?;
+    assert_eq!(result, 5 * -7);
     Ok(())
 }
 
