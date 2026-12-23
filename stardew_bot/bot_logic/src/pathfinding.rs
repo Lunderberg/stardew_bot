@@ -166,6 +166,15 @@ struct MovementRules {
     /// to the final tile.  Excluding the border is useful when
     /// identifying tiles on which the player may stand.
     include_border: bool,
+
+    /// When including the border, used to determine which tiles along
+    /// the border are valid.  If `require_clear_diagonal_to_border`
+    /// is false, the diagonal movement to reach the border (e.g. a
+    /// tool swing) does not require a clear path.  If
+    /// `require_clear_diagonal_to_border` is true, the diagonal
+    /// movement to reach the border (e.g. a weapon swing) must be
+    /// clear.
+    require_clear_diagonal_to_border: bool,
 }
 
 /// The computed costs to travel on each tile within a room.
@@ -342,6 +351,7 @@ impl<'a> Pathfinding<'a> {
             movement_rules: MovementRules {
                 kind: MovementKind::UnblockedDiagonals,
                 include_border: false,
+                require_clear_diagonal_to_border: false,
             },
             cost_rules: TileCostRules {
                 clear_stone: None,
@@ -543,6 +553,19 @@ impl<'a> Pathfinding<'a> {
         Self {
             movement_rules: MovementRules {
                 include_border,
+                ..self.movement_rules
+            },
+            ..self
+        }
+    }
+
+    pub fn require_clear_diagonal_to_border(
+        self,
+        require_clear_diagonal_to_border: bool,
+    ) -> Self {
+        Self {
+            movement_rules: MovementRules {
+                require_clear_diagonal_to_border,
                 ..self.movement_rules
             },
             ..self
@@ -783,6 +806,7 @@ impl<'gs> GlobalPathfinding<'gs> {
             movement_rules: MovementRules {
                 kind: MovementKind::UnblockedDiagonals,
                 include_border: false,
+                require_clear_diagonal_to_border: false,
             },
             cost_rules: TileCostRules {
                 clear_stone: None,
@@ -1341,12 +1365,30 @@ impl LocalMovement {
                     reachable[adj] = true;
                     to_visit.push(adj);
                 } else if self.movement_rules.include_border {
-                    // The player may not walk onto this tile, but can
-                    // interact with it, and we are checking
-                    // reachability for interactions.  Therefore,
-                    // `adj` is reachable, but other tiles should not
-                    // be transitively searched through it.
-                    reachable[adj] = true;
+                    let is_valid = dir.is_cardinal()
+                        || !self
+                            .movement_rules
+                            .require_clear_diagonal_to_border
+                        || [
+                            Vector::new(dir.offset().right, 0),
+                            Vector::new(0, dir.offset().down),
+                        ]
+                        .into_iter()
+                        .map(|partial| tile + partial)
+                        .all(|off_diagonal| {
+                            self.map
+                                .get(off_diagonal)
+                                .map(|tile_details| tile_details.cost.is_some())
+                                .unwrap_or(false)
+                        });
+                    if is_valid {
+                        // The player may not walk onto this tile, but can
+                        // interact with it, and we are checking
+                        // reachability for interactions.  Therefore,
+                        // `adj` is reachable, but other tiles should not
+                        // be transitively searched through it.
+                        reachable[adj] = true;
+                    }
                 }
             }
         }
@@ -1557,16 +1599,24 @@ impl LocalMovement {
                 };
 
                 let is_walkable = check_tile(prev_tile + offset);
-                let is_accessible = is_walkable
-                    && (dir.is_cardinal()
-                        || (check_tile(
-                            prev_tile + Vector::new(0, offset.down),
-                        ) && check_tile(
+                let clear_along_diagonals = dir.is_cardinal()
+                    || (check_tile(prev_tile + Vector::new(0, offset.down))
+                        && check_tile(
                             prev_tile + Vector::new(offset.right, 0),
-                        )));
-                is_tool_swing
-                    || is_accessible
-                    || (self.movement_rules.include_border && !is_walkable)
+                        ));
+                let is_accessible = is_walkable && clear_along_diagonals;
+
+                let include_border = self.movement_rules.include_border;
+                let require_clear_diagonal_to_border =
+                    self.movement_rules.require_clear_diagonal_to_border;
+                is_accessible
+                    || (is_tool_swing
+                        && (clear_along_diagonals
+                            || !require_clear_diagonal_to_border))
+                    || (!is_walkable
+                        && include_border
+                        && (clear_along_diagonals
+                            || !require_clear_diagonal_to_border))
             })
             .map(move |dir| {
                 let new_tile = prev_tile + dir.offset();

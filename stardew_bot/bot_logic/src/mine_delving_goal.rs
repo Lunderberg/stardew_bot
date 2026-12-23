@@ -1770,6 +1770,10 @@ impl BotGoal for MineSingleLevel {
                 game_state.player.room_name.clone(),
                 target_tile.into(),
             )
+            .require_clear_diagonals(
+                target_tile == next_step.tile()
+                    && matches!(next_step, PlannedStep::Enemy(_)),
+            )
             .cancel_if(cancellation)
             .with_interrupt(CollectNearbyItems::new())
             .into())

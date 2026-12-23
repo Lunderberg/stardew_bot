@@ -41,12 +41,20 @@ pub struct MovementGoal {
     tolerance: f32,
     clear_breakables: bool,
     prefer_adjacent_tile: bool,
+    require_clear_diagonals: bool,
 }
 
 #[derive(Clone)]
 pub struct MoveAdjacentTo {
     room: String,
     tile: Vector<isize>,
+
+    /// If true, the adjacent tile must be either a cardinal direction
+    /// away from `tile`, or a diagonal tile in which the
+    /// off-diagonals are clear.  This is used when planning where to
+    /// stand to attack a monster, since diagonal attacks are valid,
+    /// but only if there is a clear path to the monster.
+    require_clear_diagonals: bool,
 }
 
 pub struct GoToRoomGoal {
@@ -72,6 +80,14 @@ pub struct LocalMovementGoal {
     /// tile.  If false (default), prefer landing exactly on the
     /// target tile.
     prefer_adjacent_tile: bool,
+
+    /// If we prefer to land on the tile adjacent to the target tile,
+    /// determines how diagonals are treated.  For tool usage,
+    /// diagonal tiles are valid locations to stand, even if the
+    /// off-diagonal tiles are blocked.  For attacking an enemy, an
+    /// obstruction on the off-diagonal tile will prevent an attack
+    /// from reaching the enemy.
+    require_clear_diagonals: bool,
 
     /// If true and if the player has a suitable weapon, objects that
     /// are breakable without using stamina (e.g. fiber, barrels in
@@ -245,6 +261,7 @@ impl MovementGoal {
             tolerance: WAYPOINT_TOLERANCE,
             clear_breakables: false,
             prefer_adjacent_tile: false,
+            require_clear_diagonals: false,
         }
     }
 
@@ -256,6 +273,16 @@ impl MovementGoal {
     pub fn prefer_adjacent_tile(self, prefer_adjacent_tile: bool) -> Self {
         Self {
             prefer_adjacent_tile,
+            ..self
+        }
+    }
+
+    pub fn require_clear_diagonals(
+        self,
+        require_clear_diagonals: bool,
+    ) -> Self {
+        Self {
+            require_clear_diagonals,
             ..self
         }
     }
@@ -439,6 +466,7 @@ impl MovementGoal {
                     None,
                 )
                 .prefer_adjacent_tile(self.prefer_adjacent_tile)
+                .require_clear_diagonals(self.require_clear_diagonals)
                 .with_tolerance(self.tolerance)
                 .clear_breakables(self.clear_breakables),
             ),
@@ -457,12 +485,23 @@ impl MoveAdjacentTo {
         Self {
             room: room.into(),
             tile,
+            require_clear_diagonals: false,
         }
     }
 
     pub fn is_completed(&self, game_state: &GameState) -> bool {
         game_state.player.room_name == self.room
             && game_state.player.tile().chessboard_dist(self.tile) <= 1
+    }
+
+    pub fn require_clear_diagonals(
+        self,
+        require_clear_diagonals: bool,
+    ) -> Self {
+        Self {
+            require_clear_diagonals,
+            ..self
+        }
     }
 }
 
@@ -483,6 +522,7 @@ impl BotGoal for MoveAdjacentTo {
         let copy = self.clone();
         Ok(MovementGoal::new(self.room.clone(), self.tile.into())
             .prefer_adjacent_tile(true)
+            .require_clear_diagonals(self.require_clear_diagonals)
             .cancel_if(move |game_state| copy.is_completed(game_state))
             .into())
     }
@@ -534,6 +574,7 @@ impl LocalMovementGoal {
             direction_map: None,
             tolerance: WAYPOINT_TOLERANCE,
             prefer_adjacent_tile: false,
+            require_clear_diagonals: false,
             warp_kind,
             previous_position: None,
             breakable_objects: None,
@@ -548,6 +589,13 @@ impl LocalMovementGoal {
     fn prefer_adjacent_tile(self, prefer_adjacent_tile: bool) -> Self {
         Self {
             prefer_adjacent_tile,
+            ..self
+        }
+    }
+
+    fn require_clear_diagonals(self, require_clear_diagonals: bool) -> Self {
+        Self {
+            require_clear_diagonals,
             ..self
         }
     }
@@ -671,6 +719,7 @@ impl LocalMovementGoal {
             )
             .npc_proximity_cost(300)
             .include_border(self.prefer_adjacent_tile)
+            .require_clear_diagonal_to_border(self.require_clear_diagonals)
             .direction_map(target_tile);
 
         Ok(map)
