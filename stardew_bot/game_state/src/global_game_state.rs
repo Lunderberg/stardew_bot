@@ -39,7 +39,18 @@ pub struct GlobalGameState {
     /// location's `ExtraMillisecondsPerInGameMinute` field.
     pub in_game_time: Timestamp,
 
-    /// If the screen is currently fading to black.
+    /// The number of milliseconds during which in-game time may pass,
+    /// which have accumulated since the last 10-minute increment of
+    /// the clock, along with the number of milliseconds required for
+    /// the next 10-minute increment.
+    pub ms_accumulated_toward_in_game_time: (i32, i32),
+
+    /// This gets set when the screen transition starts to fade out,
+    /// and unset when it starts to fade back in.
+    pub currently_fading_in: bool,
+
+    /// This gets set when the screen transition starts to fade out,
+    /// and unset when the new screen is fully faded back in.
     pub currently_fading_to_black: bool,
 
     /// If an event is currently playing.
@@ -96,7 +107,10 @@ impl GlobalGameState {
              game_tick: i32,
              game_mode_tick: i32,
              in_game_time: i32,
+             ms_since_ten_minute_update: i32,
+             ms_per_ten_minute_update: i32,
              stats: &Stats,
+             currently_fading_in: bool,
              currently_fading_to_black: bool,
              event_up: bool,
              lowest_mine_level_reached: i32,
@@ -118,7 +132,12 @@ impl GlobalGameState {
                     game_id,
                     game_mode_tick,
                     in_game_time: Timestamp::new(in_game_time),
+                    ms_accumulated_toward_in_game_time: (
+                        ms_since_ten_minute_update,
+                        ms_per_ten_minute_update,
+                    ),
                     stats: stats.0.clone(),
+                    currently_fading_in,
                     currently_fading_to_black,
                     event_up,
                     lowest_mine_level_reached,
@@ -154,6 +173,22 @@ impl GlobalGameState {
                     .value;
 
                 let in_game_time = StardewValley.Game1.timeOfDay;
+
+                let ms_since_ten_minute_update = StardewValley.Game1.gameTimeInterval;
+                let ms_per_ten_minute_update = {
+                    let base = StardewValley.Game1.realMilliSecondsPerGameTenMinutes;
+                    let loc = StardewValley.Game1.game1.instanceGameLocation;
+                    let extra_ms_per_min = if loc.is_some() {
+                        loc.field("<ExtraMillisecondsPerInGameMinute>k__BackingField")
+                    } else {
+                        0i32
+                    };
+                    base + extra_ms_per_min * 10i32
+                };
+
+                let currently_fading_in = StardewValley.Game1
+                    .screenFade
+                    .fadeIn;
 
                 let currently_fading_to_black = StardewValley.Game1
                     .screenFade
@@ -242,7 +277,10 @@ impl GlobalGameState {
                     game_tick,
                     game_mode_tick,
                     in_game_time,
+                    ms_since_ten_minute_update,
+                    ms_per_ten_minute_update,
                     stat_dict,
+                    currently_fading_in,
                     currently_fading_to_black,
                     event_up,
                     lowest_mine_level_reached,

@@ -40,12 +40,24 @@ impl WidgetWindow<Error> for PlayerStats {
         let game_state = globals
             .get::<GameState>()
             .expect("Generated/updated in top-level GUI update");
+        let global_state = &game_state.globals;
         let player_state = &game_state.player;
         let daily_state = &game_state.daily;
 
         let farm = game_state
             .get_room("Farm")
             .expect("Farm should always exist");
+
+        let exact_time = {
+            let hours = global_state.in_game_time.hours();
+            let minutes = global_state.in_game_time.minutes();
+            let (num, denom) = global_state.ms_accumulated_toward_in_game_time;
+            let seconds = (600 * num) / denom;
+
+            let minutes = minutes + seconds / 60;
+            let seconds = seconds % 60;
+            format!("{hours:>2}:{minutes:02}:{seconds:02}")
+        };
 
         let fungible_gold = player_state.current_money
             + player_state
@@ -86,6 +98,8 @@ impl WidgetWindow<Error> for PlayerStats {
 
         let table = Table::new(
             [
+                Row::new(["Time".into(), exact_time]),
+                Row::default(),
                 Row::new([
                     "Moving".into(),
                     player_state
@@ -130,7 +144,7 @@ impl WidgetWindow<Error> for PlayerStats {
                     daily_state.tomorrow_weather.clone(),
                 ]),
             ],
-            [Constraint::Min(20), Constraint::Percentage(100)],
+            [Constraint::Min(16), Constraint::Percentage(100)],
         );
 
         StatefulWidget::render(table, area, buf, &mut self.table_state);
