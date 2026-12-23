@@ -307,6 +307,10 @@ impl BotGoal for GenericDay {
                     )
                     .include_stored_items("Farm"),
                 )
+                .then(BuyFromMerchantGoal::new(
+                    "Blacksmith",
+                    ItemId::COAL.with_count(500),
+                ))
                 .then_if(
                     ForagingGoal::new().location("Beach"),
                     game_state
