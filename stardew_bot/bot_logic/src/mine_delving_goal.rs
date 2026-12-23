@@ -80,7 +80,7 @@ enum PlannedStep {
 #[allow(unused)]
 struct WaitNearBomb;
 
-struct GoUpMineLadder {
+struct UseMineLadder {
     mineshaft_level: i32,
     ladder_tile: Vector<isize>,
 }
@@ -1715,27 +1715,20 @@ impl BotGoal for MineSingleLevel {
             time_passed || new_object_appeared || enemy_count_changed
         };
 
-        let opt_ladder_up = current_room
+        let opt_object_kind = current_room
             .objects
             .iter()
-            .find(|obj| matches!(obj.kind, ObjectKind::MineLadderUp))
-            .map(|obj| obj.tile);
+            .find(|obj| obj.tile == target_tile)
+            .map(|obj| &obj.kind);
 
-        let opt_elevator = current_room
-            .objects
-            .iter()
-            .find(|obj| matches!(obj.kind, ObjectKind::MineElevator))
-            .map(|obj| obj.tile);
-
-        let would_leave_floor = current_room.objects.iter().any(|obj| {
-            obj.tile == target_tile
-                && matches!(
-                    obj.kind,
-                    ObjectKind::MineLadderUp
-                        | ObjectKind::MineLadderDown
-                        | ObjectKind::MineElevator
-                )
-        });
+        let would_leave_floor = matches!(
+            opt_object_kind,
+            Some(
+                ObjectKind::MineLadderUp
+                    | ObjectKind::MineLadderDown
+                    | ObjectKind::MineElevator
+            )
+        );
         let pause_pickup = PauseForItemPickup::new();
 
         if player_tile.chessboard_dist(target_tile) > 1 {
@@ -1756,9 +1749,12 @@ impl BotGoal for MineSingleLevel {
             Ok(goal.cancel_if(cancellation).into())
         } else if would_leave_floor && !pause_pickup.is_completed(game_state)? {
             Ok(pause_pickup.into())
-        } else if opt_ladder_up == Some(target_tile) {
-            Ok(GoUpMineLadder::new(self.mineshaft_level, target_tile).into())
-        } else if opt_elevator == Some(target_tile) {
+        } else if matches!(
+            opt_object_kind,
+            Some(ObjectKind::MineLadderUp | ObjectKind::MineLadderDown)
+        ) {
+            Ok(UseMineLadder::new(self.mineshaft_level, target_tile).into())
+        } else if matches!(opt_object_kind, Some(ObjectKind::MineElevator)) {
             Ok(UseMineElevator::new(game_state, 0)?.into())
         } else {
             let room_name = game_state.player.room_name.clone();
@@ -1885,7 +1881,7 @@ impl BotInterrupt for WaitNearBomb {
     }
 }
 
-impl GoUpMineLadder {
+impl UseMineLadder {
     pub fn new(mineshaft_level: i32, ladder_tile: Vector<isize>) -> Self {
         Self {
             mineshaft_level,
@@ -1904,22 +1900,25 @@ impl GoUpMineLadder {
 
         let found_mine_ladder = loc.objects.iter().any(|obj| {
             obj.tile == self.ladder_tile
-                && matches!(obj.kind, ObjectKind::MineLadderUp)
+                && matches!(
+                    obj.kind,
+                    ObjectKind::MineLadderUp | ObjectKind::MineLadderDown
+                )
         });
 
         let near_mine_ladder =
             game_state.player.tile().chessboard_dist(self.ladder_tile) <= 1;
 
-        let can_go_up =
+        let can_use_ladder =
             at_expected_depth && found_mine_ladder && near_mine_ladder;
 
-        Ok(!can_go_up)
+        Ok(!can_use_ladder)
     }
 }
 
-impl BotGoal for GoUpMineLadder {
+impl BotGoal for UseMineLadder {
     fn description(&self) -> std::borrow::Cow<'static, str> {
-        "Go up Mine Ladder".into()
+        "Use Mine Ladder".into()
     }
 
     fn apply(
@@ -1927,6 +1926,15 @@ impl BotGoal for GoUpMineLadder {
         game_state: &GameState,
         actions: &mut ActionCollector,
     ) -> Result<BotGoalResult, Error> {
+        if game_state.globals.currently_fading_to_black {
+            if game_state.pause_menu().is_none() {
+                actions.do_action(GameAction::ExitMenu);
+            }
+            return Ok(BotGoalResult::InProgress);
+        } else if game_state.globals.currently_fading_in {
+            return Ok(BotGoalResult::InProgress);
+        }
+
         if self.is_completed(game_state)? {
             // One way or another, we can no longer go up the mine
             // ladder.  Maybe we already took the ladder up, maybe a
@@ -1935,6 +1943,10 @@ impl BotGoal for GoUpMineLadder {
             // pushed us too far from the ladder.  Whatever the case,
             // it's something that should be handled in the parent
             // scope.
+            let cleanup = MenuCloser::new();
+            if !cleanup.is_completed(game_state) {
+                return Ok(cleanup.into());
+            }
             return Ok(BotGoalResult::Completed);
         }
 
@@ -1945,7 +1957,7 @@ impl BotGoal for GoUpMineLadder {
                 return Ok(cleanup.into());
             }
 
-            // Click on the ladder to go up.
+            // Click on the ladder to use it.
             return Ok(ActivateTile::new(
                 game_state.player.room_name.clone(),
                 self.ladder_tile,
