@@ -29,6 +29,9 @@ struct Arguments {
 
     #[structopt(long = "--predict-crab-pots")]
     predict_crab_pots: bool,
+
+    #[structopt(long = "--predict-geode-farming")]
+    predict_geode_farming: Option<Option<u32>>,
 }
 
 fn main() -> Result<(), Error> {
@@ -51,6 +54,8 @@ fn main() -> Result<(), Error> {
         bot.show_bubble_prediction()?;
     } else if args.predict_crab_pots {
         bot.show_crab_pot_prediction()?;
+    } else if let Some(opt_day) = args.predict_geode_farming {
+        bot.show_geode_farming_prediction(opt_day)?;
     } else {
         bot.run()?;
     }

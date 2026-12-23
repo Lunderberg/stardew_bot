@@ -1,8 +1,10 @@
 use game_state::{GameState, ObjectKind, SeededRng, StoneKind};
 use geometry::Vector;
+use itertools::Itertools as _;
 
 use crate::Error;
 
+#[derive(Clone)]
 pub struct MineStonePredictor {
     game_id: u64,
     days_played: u32,
@@ -64,6 +66,27 @@ impl MineStonePredictor {
             num_enemies,
             num_stones,
         })
+    }
+
+    pub fn mineshaft_level(self, mineshaft_level: i32) -> Self {
+        Self {
+            mineshaft_level,
+            ..self
+        }
+    }
+
+    pub fn days_played(self, days_played: u32) -> Self {
+        Self {
+            days_played,
+            ..self
+        }
+    }
+
+    pub fn generated_ladder(self, generated_ladder: bool) -> Self {
+        Self {
+            generated_ladder,
+            ..self
+        }
     }
 
     pub fn ladder_chance(&self) -> f32 {
@@ -175,5 +198,36 @@ impl MineStonePredictor {
         }
 
         prediction
+    }
+}
+
+impl MineStonePrediction {
+    pub fn has_drop(&self) -> bool {
+        self.coal || self.gem || self.ore || self.geode || self.omnigeode
+    }
+}
+
+impl std::fmt::Display for MineStonePrediction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.ladder || self.has_drop() {
+            write!(
+                f,
+                "{}",
+                [
+                    ("Ladder", self.ladder),
+                    ("Coal", self.coal),
+                    ("Gem", self.gem),
+                    ("Ore", self.ore),
+                    ("Geode", self.geode),
+                    ("Omnigeode", self.omnigeode),
+                ]
+                .into_iter()
+                .filter(|(_, drop)| *drop)
+                .map(|(name, _)| name)
+                .join(", ")
+            )
+        } else {
+            write!(f, "None")
+        }
     }
 }

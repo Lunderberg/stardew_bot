@@ -5,9 +5,10 @@ use itertools::{Either, Itertools as _};
 
 use crate::{
     ActivateTile, CollectNearbyItems, CraftItemGoal, EquipGear, Error,
-    GameAction, GameStateExt as _, InventoryGoal, ItemIterExt as _,
-    KeyEventInterrupt, MaintainStaminaGoal, MoveAdjacentTo, MovementGoal,
-    Pathfinding, PauseForItemPickup, StepCountForLuck, UseItemOnTile,
+    GameAction, GameStateExt as _, GeodeFarmingGoal, InventoryGoal,
+    ItemIterExt as _, ItemLookupExt as _, KeyEventInterrupt,
+    MaintainStaminaGoal, MoveAdjacentTo, MovementGoal, Pathfinding,
+    PauseForItemPickup, StepCountForLuck, UseItemOnTile,
     bot_logic::LogicStackItem,
     predictors::{MineBarrelPredictor, MineLevelPredictor, MineStonePredictor},
 };
@@ -34,7 +35,7 @@ pub struct MineDelvingGoal {
     stop_time: Timestamp,
 }
 
-struct GoToDepth {
+pub struct GoToDepth {
     depth: i32,
 }
 
@@ -525,7 +526,7 @@ impl MineDelvingGoal {
     fn preferred_mining_region(
         &self,
         game_state: &GameState,
-    ) -> Result<MiningRegion, Error> {
+    ) -> Result<Option<MiningRegion>, Error> {
         let farm = game_state.get_room("Farm")?;
         let mines = game_state.get_room("Mine")?;
 
@@ -549,15 +550,13 @@ impl MineDelvingGoal {
                     .flatten(),
             )
             .item_counts();
-        let get_count =
-            |item: &ItemId| -> usize { items.get(item).cloned().unwrap_or(0) };
 
         let reached_bottom =
             game_state.globals.lowest_mine_level_reached >= 120;
 
         let opt_region_for_bundle = game_state
             .iter_reserved_items()?
-            .filter(|(id, num_required)| get_count(id) < *num_required)
+            .filter(|(id, num_required)| items.item_count(id) < *num_required)
             .filter_map(|(id, _)| {
                 [
                     Some(ItemId::SOLAR_ESSENCE),
@@ -575,12 +574,13 @@ impl MineDelvingGoal {
             })
             .min();
 
-        let copper_ore = get_count(&ItemId::COPPER_ORE);
-        let copper_bar = get_count(&ItemId::COPPER_BAR);
-        let iron_ore = get_count(&ItemId::IRON_ORE);
-        let iron_bar = get_count(&ItemId::IRON_BAR);
-        let gold_ore = get_count(&ItemId::GOLD_ORE);
-        let coal = get_count(&ItemId::COAL);
+        let copper_ore = items.item_count(&ItemId::COPPER_ORE);
+        let copper_bar = items.item_count(&ItemId::COPPER_BAR);
+        let iron_ore = items.item_count(&ItemId::IRON_ORE);
+        let iron_bar = items.item_count(&ItemId::IRON_BAR);
+        let gold_ore = items.item_count(&ItemId::GOLD_ORE);
+        let gold_bar = items.item_count(&ItemId::GOLD_BAR);
+        let coal = items.item_count(&ItemId::COAL);
 
         // Reserve copper ore/coal for cherry bombs
         let copper_ore = copper_ore.saturating_sub(CRAFTABLE_CHERRY_BOMBS * 4);
@@ -588,6 +588,7 @@ impl MineDelvingGoal {
 
         let effective_copper_bars = copper_bar + copper_ore / 5;
         let effective_iron_bars = iron_bar + iron_ore / 5;
+        let effective_gold_bars = gold_bar + gold_ore / 5;
 
         let enough_ore_to_smelt = iron_ore >= 5 || gold_ore >= 5;
         let num_furnaces = game_state
@@ -597,7 +598,7 @@ impl MineDelvingGoal {
             .filter(|obj| matches!(obj.kind, ObjectKind::CraftingMachine(_)))
             .count();
         let preferred_region = if coal == 0 {
-            MiningRegion::Iron
+            Some(MiningRegion::Iron)
         } else if enough_ore_to_smelt
             && num_furnaces < OFFSETS_ELEVATOR_TO_FURNACE.len()
         {
@@ -605,20 +606,26 @@ impl MineDelvingGoal {
             // smelting it.  Therefore, it must be because we don't
             // have enough smelters.  Mine more copper to make more
             // smelters.
-            MiningRegion::Copper
+            Some(MiningRegion::Copper)
         } else if let Some(region_for_bundle) = opt_region_for_bundle
             && effective_copper_bars >= 5
         {
             // If we have enough copper bars for a tool upgrade, and a
             // bundle requires items from a region, collect items for
             // the bundle.
-            region_for_bundle
-        } else if effective_copper_bars <= effective_iron_bars {
+            Some(region_for_bundle)
+        } else if effective_copper_bars <= effective_iron_bars
+            && effective_copper_bars < 60
+        {
             // If there are more iron bars than copper bars, mine more
             // copper.
-            MiningRegion::Copper
+            Some(MiningRegion::Copper)
+        } else if effective_iron_bars < 60 {
+            Some(MiningRegion::Iron)
+        } else if effective_gold_bars < 10 {
+            Some(MiningRegion::Gold)
         } else {
-            MiningRegion::Iron
+            None
         };
 
         Ok(preferred_region)
@@ -781,11 +788,11 @@ impl MineDelvingGoal {
             1
         } else if elevator_depth < 40 {
             elevator_depth
-        } else if preferred_region == MiningRegion::Copper {
+        } else if matches!(preferred_region, Some(MiningRegion::Copper)) {
             20
         } else if elevator_depth < 80 {
             elevator_depth
-        } else if preferred_region == MiningRegion::Iron {
+        } else if matches!(preferred_region, Some(MiningRegion::Iron)) {
             60
         } else if elevator_depth > 80 && {
             let predictor = MineLevelPredictor::new(game_state);
@@ -797,8 +804,14 @@ impl MineDelvingGoal {
             80
         } else if elevator_depth < 120 {
             elevator_depth
-        } else {
+        } else if matches!(preferred_region, Some(MiningRegion::Gold)) {
             100
+        } else {
+            // After reaching the bottom of the mines, if we don't
+            // need to be mining at a particular layer, switch over to
+            // geode-farming.
+            let farming = GeodeFarmingGoal::new();
+            return Ok(farming.into());
         };
 
         let goal = GoToDepth::new(go_to_depth);
@@ -828,8 +841,9 @@ impl BotGoal for GoToDepth {
         let at_target_depth = current_room
             .mineshaft_details
             .as_ref()
-            .map(|mineshaft| mineshaft.mineshaft_level == self.depth)
-            .unwrap_or(false);
+            .map(|mineshaft| mineshaft.mineshaft_level)
+            .unwrap_or(0)
+            == self.depth;
 
         if at_target_depth {
             return Ok(BotGoalResult::Completed);
@@ -2020,11 +2034,24 @@ impl BotGoal for UseMineElevator {
         game_state: &GameState,
         actions: &mut ActionCollector,
     ) -> Result<BotGoalResult, Error> {
+        if game_state.globals.currently_fading_to_black {
+            if game_state.pause_menu().is_none() {
+                actions.do_action(GameAction::ExitMenu);
+            }
+            return Ok(BotGoalResult::InProgress);
+        } else if game_state.globals.currently_fading_in {
+            return Ok(BotGoalResult::InProgress);
+        }
+
         if self.is_completed(game_state)? {
             // Maybe reached the target level, or maybe just knocked
             // away from the elevator by some untimely knockback.
             // Either way, the parent goal should reassess the
             // situation and decide what to do next.
+            let cleanup = MenuCloser::new();
+            if !cleanup.is_completed(game_state) {
+                return Ok(cleanup.into());
+            }
             return Ok(BotGoalResult::Completed);
         }
 

@@ -251,7 +251,7 @@ impl StardewBot {
         layout.cycle_next();
 
         // Player states in top-right
-        layout.split_vertically(Some(12), None);
+        layout.split_vertically(Some(13), None);
         layout.switch_to_buffer(3);
         layout.cycle_next();
 
@@ -615,6 +615,47 @@ impl StardewBot {
                     prediction.pretty_print(&game_state.statics.object_data)
                 );
             });
+
+        Ok(())
+    }
+
+    pub fn show_geode_farming_prediction(
+        &self,
+        opt_day: Option<u32>,
+    ) -> Result<(), Error> {
+        use bot_logic::{GeodeFarmingGoal, predictors::MineStonePredictor};
+        use game_state::StoneKind;
+
+        let game_state = self
+            .tui_globals
+            .get::<GameState>()
+            .expect("Globals should always contain a GameState");
+        let predictor = MineStonePredictor::new(game_state)?;
+
+        let predictor = if let Some(day) = opt_day {
+            predictor.days_played(day)
+        } else {
+            predictor
+        };
+
+        for (depth, tile) in GeodeFarmingGoal::iter_tiles() {
+            for generated_ladder in [false, true] {
+                let prediction = predictor
+                    .clone()
+                    .mineshaft_level(depth)
+                    .generated_ladder(generated_ladder)
+                    .drop_from_stone(tile, &StoneKind::Normal);
+                if prediction.has_drop() {
+                    println!(
+                        "At depth {depth}, \
+                         if ladder {} generated in level-gen, \
+                         stone at tile {tile} \
+                         will drop {prediction}",
+                        if generated_ladder { "was" } else { "was not" },
+                    );
+                }
+            }
+        }
 
         Ok(())
     }
