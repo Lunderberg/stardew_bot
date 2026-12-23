@@ -1495,6 +1495,40 @@ impl MineSingleLevel {
                 );
                 path = tsp.into_iter().map(|i| path[i]).collect();
             }
+
+            // The TSP implementation assumes that we want to step
+            // onto each of the target tiles.  In reality, getting
+            // adjacent to the tiles is sufficient.  At any point, if
+            // we are next to a target tile, we should collect it.
+            // (This also has better behavior when re-routing.  If a
+            // new ladder's appearance means that we won't actually
+            // double back to the originally-planned exit, any
+            // resources planned during that double-back would be
+            // lost.)
+            let mut better_path = Vec::<PlannedStep>::new();
+            let mut options: Vec<Option<PlannedStep>> =
+                path.iter().rev().map(|step| Some(*step)).collect();
+            for i in 0..options.len() {
+                let Some(next) = options[i].take() else {
+                    continue;
+                };
+                if let Some(prev) = better_path.last() {
+                    for tile in
+                        pathfinding.path_between(prev.tile(), next.tile())?
+                    {
+                        for j in i + 1..options.len() - 1 {
+                            if let Some(other) = options[j].take_if(|other| {
+                                tile.chessboard_dist(other.tile()) <= 1
+                            }) {
+                                better_path.push(other);
+                            }
+                        }
+                    }
+                }
+                better_path.push(next);
+            }
+            assert_eq!(path.len(), better_path.len());
+            path = better_path.into_iter().rev().collect();
         }
 
         // We kept the player's position around to make the
