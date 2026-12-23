@@ -29,6 +29,7 @@ struct PickUpCluster {
     room: String,
     center: Vector<f32>,
     radius: f32,
+    player_radius: f32,
 }
 
 impl Default for CollectNearbyItems {
@@ -184,6 +185,7 @@ impl BotInterrupt for CollectNearbyItems {
                 room: game_state.player.room_name.clone(),
                 center,
                 radius: self.cluster_radius,
+                player_radius: search_radius,
             };
             if !pickup.is_completed(game_state)? {
                 self.previous_trigger = Some(game_state.globals.game_tick);
@@ -266,10 +268,12 @@ impl PickUpCluster {
             .allow_chair_jump(true)
             .reachable(player_tile);
 
+        let player_pos = game_state.player.center_pos();
         let iter = loc
             .items
             .iter()
             .map(|item| item.position / 64.0)
+            .filter(move |pos| pos.dist(player_pos) > self.player_radius)
             .map(|pos| (pos, pos.dist(self.center)))
             .filter(|(_, dist)| *dist < self.radius)
             .filter_map(move |(pos, dist)| {
