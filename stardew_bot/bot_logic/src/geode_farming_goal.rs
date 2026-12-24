@@ -1,4 +1,4 @@
-use game_state::{GameState, ObjectKind, StoneKind};
+use game_state::{GameState, ItemId, ObjectKind, StoneKind};
 use geometry::Vector;
 
 use crate::{
@@ -48,6 +48,37 @@ impl GeodeFarmingGoal {
                     .into_iter()
                     .map(move |offset| (depth, elevator + offset))
             })
+    }
+
+    pub fn iter_geodes(
+        game_state: &GameState,
+    ) -> Result<impl Iterator<Item = ItemId>, Error> {
+        let predictor = MineStonePredictor::new(game_state)?;
+        let iter = ELEVATOR_LOCATIONS.into_iter().flat_map(
+            move |(depth, elevator)| {
+                let predictor = predictor.clone().mineshaft_level(depth);
+                OFFSETS
+                    .into_iter()
+                    .map(move |offset| elevator + offset)
+                    .flat_map(move |tile| {
+                        let prediction =
+                            predictor.drop_from_stone(tile, &StoneKind::Normal);
+                        let geode_kind = match depth {
+                            ..40 => ItemId::GEODE,
+                            40..80 => ItemId::FROZEN_GEODE,
+                            80.. => ItemId::MAGMA_GEODE,
+                        };
+                        [
+                            (geode_kind, prediction.geode),
+                            (ItemId::OMNI_GEODE, prediction.omnigeode),
+                        ]
+                    })
+                    .filter(|(_, will_drop)| *will_drop)
+                    .map(|(id, _)| id)
+            },
+        );
+
+        Ok(iter)
     }
 }
 

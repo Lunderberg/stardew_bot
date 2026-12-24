@@ -238,6 +238,7 @@ impl BotGoal for GenericDay {
                     game_state.daily.is_raining,
                 )
         } else if (6..12).contains(&current_day) && !main_crop_planted {
+            let mine_delving = MineDelvingGoal::new();
             stack
                 .then(HarvestCropsGoal::new())
                 .then(
@@ -300,6 +301,8 @@ impl BotGoal for GenericDay {
                 ))
                 .then(plant_crops.clone().only_buy_missing_seeds())
                 .then(ManageCrabPots::new().for_bundles(true))
+                .then(plant_crops.clone())
+                .then(mine_delving.prepare_at_farm(game_state)?)
                 .then(
                     BuyFromMerchantGoal::new(
                         "Saloon",
@@ -317,8 +320,7 @@ impl BotGoal for GenericDay {
                         .iter_accessible_items()?
                         .all(|item| item.id != ItemId::BAIT_MAKER),
                 )
-                .then(plant_crops.clone())
-                .then(MineDelvingGoal::new())
+                .then(mine_delving)
         } else if current_day >= 6 && should_buy_iridium_rod {
             stack
                 .then(HarvestCropsGoal::new())

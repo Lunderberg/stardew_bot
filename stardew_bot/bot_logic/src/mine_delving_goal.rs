@@ -597,36 +597,42 @@ impl MineDelvingGoal {
             .iter()
             .filter(|obj| matches!(obj.kind, ObjectKind::CraftingMachine(_)))
             .count();
-        let preferred_region = if coal == 0 {
-            Some(MiningRegion::Iron)
-        } else if enough_ore_to_smelt
-            && num_furnaces < OFFSETS_ELEVATOR_TO_FURNACE.len()
-        {
-            // We have enough ore/coal to smelt a bar, and aren't
-            // smelting it.  Therefore, it must be because we don't
-            // have enough smelters.  Mine more copper to make more
-            // smelters.
-            Some(MiningRegion::Copper)
-        } else if let Some(region_for_bundle) = opt_region_for_bundle
-            && effective_copper_bars >= 5
-        {
-            // If we have enough copper bars for a tool upgrade, and a
-            // bundle requires items from a region, collect items for
-            // the bundle.
-            Some(region_for_bundle)
-        } else if effective_copper_bars <= effective_iron_bars
-            && effective_copper_bars < 60
-        {
-            // If there are more iron bars than copper bars, mine more
-            // copper.
-            Some(MiningRegion::Copper)
-        } else if effective_iron_bars < 60 {
-            Some(MiningRegion::Iron)
-        } else if effective_gold_bars < 10 {
-            Some(MiningRegion::Gold)
-        } else {
-            None
-        };
+        let preferred_region =
+            if GeodeFarmingGoal::iter_geodes(game_state)?.unique().count() >= 3
+            {
+                // There's enough variety of geodes that we should
+                // prioritize getting them for cash.
+                None
+            } else if coal == 0 {
+                Some(MiningRegion::Iron)
+            } else if enough_ore_to_smelt
+                && num_furnaces < OFFSETS_ELEVATOR_TO_FURNACE.len()
+            {
+                // We have enough ore/coal to smelt a bar, and aren't
+                // smelting it.  Therefore, it must be because we don't
+                // have enough smelters.  Mine more copper to make more
+                // smelters.
+                Some(MiningRegion::Copper)
+            } else if let Some(region_for_bundle) = opt_region_for_bundle
+                && effective_copper_bars >= 5
+            {
+                // If we have enough copper bars for a tool upgrade, and a
+                // bundle requires items from a region, collect items for
+                // the bundle.
+                Some(region_for_bundle)
+            } else if effective_copper_bars <= effective_iron_bars
+                && effective_copper_bars < 60
+            {
+                // If there are more iron bars than copper bars, mine more
+                // copper.
+                Some(MiningRegion::Copper)
+            } else if effective_iron_bars < 60 {
+                Some(MiningRegion::Iron)
+            } else if effective_gold_bars < 10 {
+                Some(MiningRegion::Gold)
+            } else {
+                None
+            };
 
         Ok(preferred_region)
     }
