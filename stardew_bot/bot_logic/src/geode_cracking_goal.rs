@@ -34,13 +34,6 @@ impl Default for GeodeCrackingGoal {
 }
 
 impl GeodeCrackingGoal {
-    const GEODE_TYPES: [ItemId; 4] = [
-        ItemId::GEODE,
-        ItemId::FROZEN_GEODE,
-        ItemId::MAGMA_GEODE,
-        ItemId::OMNI_GEODE,
-    ];
-
     pub fn new() -> Self {
         Self {
             sell_minerals: false,
@@ -83,7 +76,7 @@ impl GeodeCrackingGoal {
             *available.entry(&held_item.id).or_default() += held_item.count;
         }
 
-        let has_any_geode = Self::GEODE_TYPES
+        let has_any_geode = ItemId::GEODES
             .iter()
             .any(|geode| available.contains_key(geode));
 
@@ -99,47 +92,31 @@ impl GeodeCrackingGoal {
         None
     }
 
-    fn next_geode(
+    pub fn geode_order(
         &self,
         game_state: &GameState,
-    ) -> Result<Option<ItemId>, Error> {
-        let mut available =
-            InventoryGoal::current().total_stored_and_carried(game_state)?;
-        if let Some(held_item) = Self::held_item(game_state) {
-            *available.entry(&held_item.id).or_default() += held_item.count;
-        }
+    ) -> Result<Vec<ItemId>, Error> {
+        let available = game_state
+            .iter_accessible_items()?
+            .chain(Self::held_item(game_state))
+            .item_counts();
 
-        let available: [_; 4] = std::array::from_fn(|i| {
-            let kind = Self::GEODE_TYPES[i].clone();
-            let count = available.get(&kind).cloned().unwrap_or(0);
-            (kind, count)
-        });
-
-        let total_geodes =
-            available.iter().map(|(_, count)| *count).sum::<usize>();
+        let total_geodes = ItemId::GEODES
+            .iter()
+            .map(|geode_id| available.item_count(geode_id))
+            .sum::<usize>();
         if total_geodes == 0 {
-            return Ok(None);
+            return Ok(Vec::new());
         }
 
         let predictor = GeodePredictor::new(game_state)?;
 
-        let mut used = vec![false; total_geodes];
-
-        for (geode_id, count) in
-            available.into_iter().rev().filter(|(_, count)| *count > 0)
-        {
-            (0..total_geodes)
-                .filter(|i| !used[*i])
-                .map(|i| {
-                    let predicted = predictor.predict_ahead(
-                        &game_state.statics,
-                        &geode_id,
-                        i,
-                    );
-                    (i, predicted)
-                })
-                .sorted_by_key(|(_, item)| {
-                    let price = if matches!(
+        let sell_prices: Vec<_> = (0..total_geodes)
+            .map(|i| {
+                ItemId::GEODES.map(|geode| {
+                    let item =
+                        predictor.predict_ahead(&game_state.statics, &geode, i);
+                    if matches!(
                         item.category,
                         Some(
                             ItemCategory::Mineral
@@ -150,23 +127,57 @@ impl GeodeCrackingGoal {
                         item.stack_price()
                     } else {
                         0
-                    };
-                    std::cmp::Reverse(price)
+                    }
                 })
-                .take(count)
-                .for_each(|(i, _)| {
-                    used[i] = true;
-                });
+            })
+            .collect();
 
-            if used[0] {
-                return Ok(Some(geode_id));
+        // Initial ordering.  We're going to be optimizing the order
+        // afterwards, so the initial order doesn't need to be
+        // optimal.  (And the number of iterations checking for
+        // pairwise swaps doesn't really depend on the initial
+        // state, either.)
+        let mut order: Vec<usize> = ItemId::GEODES
+            .iter()
+            .enumerate()
+            .flat_map(|(j, geode_id)| {
+                let count = available.item_count(geode_id);
+                std::iter::repeat_n(j, count)
+            })
+            .collect();
+
+        // Check all pairwise swaps to improve order.
+        for _ in 0..4 {
+            let mut changed = false;
+            for i in 0..total_geodes {
+                for j in i + 1..total_geodes {
+                    let before_swap =
+                        sell_prices[i][order[i]] + sell_prices[j][order[j]];
+                    let after_swap =
+                        sell_prices[i][order[j]] + sell_prices[j][order[i]];
+                    if after_swap > before_swap {
+                        order.swap(i, j);
+                        changed = true;
+                    }
+                }
+            }
+
+            if !changed {
+                break;
             }
         }
 
-        unreachable!(
-            "Of the N geodes, \
-             one geode must be first."
-        )
+        Ok(order
+            .into_iter()
+            .map(|i| ItemId::GEODES[i].clone())
+            .collect())
+    }
+
+    fn next_geode(
+        &self,
+        game_state: &GameState,
+    ) -> Result<Option<ItemId>, Error> {
+        Ok(self.geode_order(game_state)?.into_iter().next())
     }
 }
 
@@ -261,7 +272,7 @@ impl BotGoal for GeodeCrackingGoal {
         };
 
         let prepare = InventoryGoal::current().with(
-            Self::GEODE_TYPES
+            ItemId::GEODES
                 .into_iter()
                 .map(|geode_type| geode_type.with_count(1000)),
         );

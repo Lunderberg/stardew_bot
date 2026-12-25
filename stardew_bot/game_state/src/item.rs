@@ -303,6 +303,12 @@ impl ItemId {
     pub const FROZEN_GEODE: Self = Self::new_const("(O)536");
     pub const MAGMA_GEODE: Self = Self::new_const("(O)537");
     pub const OMNI_GEODE: Self = Self::new_const("(O)749");
+    pub const GEODES: [Self; 4] = [
+        Self::GEODE,
+        Self::FROZEN_GEODE,
+        Self::MAGMA_GEODE,
+        Self::OMNI_GEODE,
+    ];
 
     pub const PRISMATIC_SHARD: Self = Self::new_const("(O)74");
 

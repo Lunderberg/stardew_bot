@@ -13,7 +13,7 @@ struct Arguments {
     show_bundle_status: bool,
 
     #[structopt(long = "--predict-geodes")]
-    predict_geodes: Option<usize>,
+    predict_geodes: Option<Option<usize>>,
 
     #[structopt(long = "--predict-mine-levels")]
     predict_mine_levels: bool,
@@ -46,8 +46,8 @@ fn main() -> Result<(), Error> {
         bot.show_mine_level_prediction()?;
     } else if args.predict_mine_barrels {
         bot.show_mine_barrel_prediction()?;
-    } else if let Some(num_geodes) = args.predict_geodes {
-        bot.show_geode_prediction(num_geodes)?;
+    } else if let Some(opt_num_geodes) = args.predict_geodes {
+        bot.show_geode_prediction(opt_num_geodes)?;
     } else if let Some(num_days) = args.predict_garbage_cans {
         bot.show_garbage_can_prediction(num_days)?;
     } else if args.predict_bubbles {

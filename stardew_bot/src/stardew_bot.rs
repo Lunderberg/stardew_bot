@@ -8,7 +8,9 @@ use crate::{
 use bot_logic::{
     BotLogic, GameAction, GameStateExt as _, GeodePredictor, ItemIterExt as _,
 };
-use game_state::{BundleIngredient, GameReaderStats, GameStateReader, ItemId};
+use game_state::{
+    BundleIngredient, GameReaderStats, GameStateReader, ItemCategory, ItemId,
+};
 
 use env_var_flag::env_var_flag;
 use geometry::Vector;
@@ -365,39 +367,51 @@ impl StardewBot {
 
     pub fn show_geode_prediction(
         &self,
-        num_geodes: usize,
+        opt_num_geodes: Option<usize>,
     ) -> Result<(), Error> {
+        use bot_logic::GeodeCrackingGoal;
+
         let game_state = self
             .tui_globals
             .get::<GameState>()
             .expect("Globals should always contain a GameState");
 
         let predictor = GeodePredictor::new(game_state)?;
-        let columns = [
-            ItemId::GEODE,
-            ItemId::FROZEN_GEODE,
-            ItemId::MAGMA_GEODE,
-            ItemId::OMNI_GEODE,
-        ];
 
-        let predictions: Vec<_> = (0..num_geodes)
-            .flat_map(|i| columns.iter().map(move |geode| (i, geode)))
-            .map(|(i, geode)| {
-                let prediction =
-                    predictor.predict_ahead(&game_state.statics, geode, i);
+        let iter_selected = if let Some(num_geodes) = opt_num_geodes {
+            Either::Left(std::iter::repeat(None::<ItemId>).take(num_geodes))
+        } else {
+            let iter = GeodeCrackingGoal::new()
+                .geode_order(&game_state)?
+                .into_iter()
+                .map(Some);
+            Either::Right(iter)
+        };
+
+        let col_width = iter_selected
+            .clone()
+            .enumerate()
+            .flat_map(|(i, _)| {
+                ItemId::GEODES.map(|geode| {
+                    predictor.predict_ahead(&game_state.statics, &geode, i)
+                })
+            })
+            .map(|item| {
                 format!(
                     "{}",
-                    prediction.pretty_print(&game_state.statics.object_data)
+                    item.pretty_print(&game_state.statics.object_data)
                 )
+                .len()
             })
-            .collect();
+            .max()
+            .unwrap_or(10);
 
-        let col_width = predictions.iter().map(|p| p.len()).max().unwrap();
-
-        predictions.into_iter().tuples().enumerate().for_each(
-            |(i, (regular, frozen, magma, omni))| {
+        iter_selected
+            .clone()
+            .enumerate()
+            .for_each(|(i, opt_selected)| {
                 if i % 40 == 0 {
-                    let header_len = (col_width + 2) * columns.len() + 3;
+                    let header_len = (col_width + 2) * ItemId::GEODES.len() + 3;
                     println!("|{:-^header_len$}|", "");
 
                     let regular = "After";
@@ -426,15 +440,84 @@ impl StardewBot {
                     println!("|{:-^header_len$}|", "");
                 }
 
-                println!(
-                    "| {regular: >col_width$} \
-                     | {frozen: >col_width$} \
-                     | {magma: >col_width$} \
-                     | {omni: >col_width$} \
-                     |"
-                );
-            },
+                for geode in ItemId::GEODES {
+                    let prediction =
+                        predictor.predict_ahead(&game_state.statics, &geode, i);
+                    let formatted = format!(
+                        "{}",
+                        prediction
+                            .pretty_print(&game_state.statics.object_data)
+                    );
+                    let color = if Some(geode) == opt_selected {
+                        "\x1B[1;33m"
+                    } else {
+                        ""
+                    };
+                    let reset = "\x1B[0m";
+                    print!("| {color}{formatted: >col_width$}{reset} ");
+                }
+                println!("|");
+            });
+
+        let mut gold = 0i32;
+        let mut cracking_cost = 0i32;
+        let mut sell_price = 0i32;
+        let unsold = iter_selected
+            .enumerate()
+            .filter_map(|(i, opt_selected)| {
+                let geode = opt_selected?;
+                cracking_cost += 25;
+                sell_price += game_state
+                    .statics
+                    .object_data
+                    .get(&geode)
+                    .map(|data| data.price)
+                    .unwrap_or(0);
+                Some(predictor.predict_ahead(&game_state.statics, &geode, i))
+            })
+            .filter(|item| {
+                let will_sell = match &item.category {
+                    Some(ItemCategory::Mineral | ItemCategory::Gem) => true,
+                    Some(ItemCategory::Ore) => item.id == ItemId::IRIDIUM_ORE,
+                    _ => false,
+                };
+
+                if will_sell {
+                    gold += item.stack_price();
+                }
+
+                !will_sell
+            })
+            .item_counts();
+
+        println!("");
+        println!("Sell price: {sell_price} GP");
+
+        println!("");
+        println!(
+            "{} GP (after {cracking_cost} GP to crack geodes)",
+            gold - cracking_cost,
         );
+        unsold
+            .into_iter()
+            .sorted_by(|(id_a, _), (id_b, _)| {
+                let key = |id| {
+                    game_state
+                        .statics
+                        .object_data
+                        .get(id)
+                        .map(|data| data.name.as_str())
+                        .unwrap_or_else(|| &id.item_id)
+                };
+                key(id_a).cmp(key(id_b))
+            })
+            .for_each(|(id, count)| {
+                println!(
+                    "{}",
+                    id.with_count(count)
+                        .pretty_print(&game_state.statics.object_data)
+                )
+            });
 
         Ok(())
     }
