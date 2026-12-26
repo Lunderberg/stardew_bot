@@ -1339,7 +1339,7 @@ impl MineSingleLevel {
                     .any(|drop| drop == &ItemId::SOLAR_ESSENCE)
                     && !has_max_magnetism
                 {
-                    1000
+                    8000
                 } else {
                     return None;
                 }
