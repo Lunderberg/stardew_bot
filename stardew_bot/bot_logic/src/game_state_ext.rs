@@ -70,6 +70,9 @@ static RESERVED_FOR_CRAFTING: LazyLock<[(ItemId, usize); 4]> =
         ]
     });
 
+static RESERVED_FOR_EVENTS: LazyLock<[((ItemId, usize), &'static str); 1]> =
+    LazyLock::new(|| [((ItemId::PRISMATIC_SHARD, 1), "galaxySword")]);
+
 impl GameStateExt for GameState {
     fn get_farm_door(&self) -> Result<Vector<isize>, Error> {
         let farm = self.get_room("Farm")?;
@@ -181,10 +184,18 @@ impl GameStateExt for GameState {
         let iter_crafting =
             RESERVED_FOR_CRAFTING.iter().map(|(id, count)| (id, *count));
 
+        let iter_trigger_items = RESERVED_FOR_EVENTS
+            .iter()
+            .filter(|(_, event)| {
+                !self.globals.events_triggered.contains(&event.to_string())
+            })
+            .map(|((id, count), _)| (id, *count));
+
         let iter_reserved = iter_worst_fish
             .chain(iter_bundles)
             .chain(iter_gifts)
             .chain(iter_crafting)
+            .chain(iter_trigger_items)
             .filter(move |_| !is_early_startup);
 
         Ok(iter_reserved)
