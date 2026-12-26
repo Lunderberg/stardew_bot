@@ -204,6 +204,7 @@ impl BotGoal for GeodeCrackingGoal {
             reserved
         };
 
+        let mut money_after_selling = game_state.player.current_money;
         let to_sell = SellToMerchantGoal::new("Blacksmith").sell_all(
             inventory
                 .iter_items()
@@ -227,7 +228,8 @@ impl BotGoal for GeodeCrackingGoal {
                 .sorted_by_key(|item| item.price * (item.count as i32))
                 .scan(game_state.player.current_money, |cumsum, item| {
                     let before_sell = *cumsum;
-                    *cumsum += item.price * (item.count as i32);
+                    *cumsum += item.stack_price();
+                    money_after_selling = *cumsum;
                     Some((before_sell, item))
                 })
                 .filter(|(cumsum, _)| {
@@ -250,8 +252,15 @@ impl BotGoal for GeodeCrackingGoal {
         ) == 0;
 
         let can_pay_for_geode = game_state.player.current_money >= 25;
+        let reached_target_money = self
+            .target_money
+            .map(|target| money_after_selling >= target)
+            .unwrap_or(false);
 
-        if opt_next_geode.is_none() || has_full_inventory || !can_pay_for_geode
+        if opt_next_geode.is_none()
+            || has_full_inventory
+            || !can_pay_for_geode
+            || reached_target_money
         {
             if game_state.geode_menu().is_some() {
                 return Ok(MenuCloser::new().into());
@@ -263,7 +272,7 @@ impl BotGoal for GeodeCrackingGoal {
             }
         }
 
-        if !can_pay_for_geode {
+        if reached_target_money || !can_pay_for_geode {
             return Ok(BotGoalResult::Completed);
         }
 
