@@ -48,35 +48,45 @@ impl GeodeFarmingGoal {
                     .into_iter()
                     .map(move |offset| (depth, elevator + offset))
             })
+            .filter(|(depth, tile)| {
+                // Valid spawn locations for stones require the "Back"
+                // layer to have the "Type" property to be present,
+                // and to have the value "Stone".  Most mine tiles
+                // have this property set, but tiles with cobblestone
+                // paths do not.  These should be excluded from checks
+                // for geode-farming.
+                match depth % 40 {
+                    25 => {
+                        *tile != Vector::new(29, 6)
+                            && *tile != Vector::new(30, 6)
+                    }
+                    _ => true,
+                }
+            })
     }
 
     pub fn iter_geodes(
         game_state: &GameState,
     ) -> Result<impl Iterator<Item = ItemId>, Error> {
         let predictor = MineStonePredictor::new(game_state)?;
-        let iter = ELEVATOR_LOCATIONS.into_iter().flat_map(
-            move |(depth, elevator)| {
-                let predictor = predictor.clone().mineshaft_level(depth);
-                OFFSETS
-                    .into_iter()
-                    .map(move |offset| elevator + offset)
-                    .flat_map(move |tile| {
-                        let prediction =
-                            predictor.drop_from_stone(tile, &StoneKind::Normal);
-                        let geode_kind = match depth {
-                            ..40 => ItemId::GEODE,
-                            40..80 => ItemId::FROZEN_GEODE,
-                            80.. => ItemId::MAGMA_GEODE,
-                        };
-                        [
-                            (geode_kind, prediction.geode),
-                            (ItemId::OMNI_GEODE, prediction.omnigeode),
-                        ]
-                    })
-                    .filter(|(_, will_drop)| *will_drop)
-                    .map(|(id, _)| id)
-            },
-        );
+        let iter = Self::iter_tiles()
+            .flat_map(move |(depth, tile)| {
+                let prediction = predictor
+                    .clone()
+                    .mineshaft_level(depth)
+                    .drop_from_stone(tile, &StoneKind::Normal);
+                let geode_kind = match depth {
+                    ..40 => ItemId::GEODE,
+                    40..80 => ItemId::FROZEN_GEODE,
+                    80.. => ItemId::MAGMA_GEODE,
+                };
+                [
+                    (geode_kind, prediction.geode),
+                    (ItemId::OMNI_GEODE, prediction.omnigeode),
+                ]
+            })
+            .filter(|(_, will_drop)| *will_drop)
+            .map(|(id, _)| id);
 
         Ok(iter)
     }
@@ -146,21 +156,17 @@ impl BotGoal for GeodeFarmingGoal {
 
         self.deepest_level = self.deepest_level.max(current_depth);
 
-        let next_depth = ELEVATOR_LOCATIONS
-            .into_iter()
+        let next_depth = Self::iter_tiles()
             .filter(|(depth, _)| *depth > current_depth)
-            .find(|(depth, elevator)| {
-                let predictor = predictor.clone().mineshaft_level(*depth);
-                OFFSETS.into_iter().map(|offset| *elevator + offset).any(
-                    |tile| {
-                        let prediction =
-                            predictor.drop_from_stone(tile, &StoneKind::Normal);
-                        prediction.gem
-                            || prediction.ore
-                            || prediction.geode
-                            || prediction.omnigeode
-                    },
-                )
+            .find(|(depth, tile)| {
+                let prediction = predictor
+                    .clone()
+                    .mineshaft_level(*depth)
+                    .drop_from_stone(*tile, &StoneKind::Normal);
+                prediction.gem
+                    || prediction.ore
+                    || prediction.geode
+                    || prediction.omnigeode
             })
             .map(|(depth, _)| depth)
             .unwrap_or(0);
