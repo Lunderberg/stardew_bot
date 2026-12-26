@@ -9,7 +9,8 @@ use crate::{
 };
 use game_state::{
     CropPhase, GameState, HoeDirt, Item, ItemCategory, ItemId, ObjectKind,
-    Quality, ResourceClumpKind, SeededRng, StaticState, TileMap, Timestamp,
+    Quality, ResourceClumpKind, SeededRng, StaticState, TileMap, TimeDelta,
+    Timestamp,
 };
 
 use super::{
@@ -832,7 +833,9 @@ impl BotGoal for PlantCropsGoal {
             .min_by_key(|(tile, opt_item)| {
                 let need_clay_before_deadline =
                     self.opportunistic_clay_farming.is_some()
-                        && self.stop_time < Timestamp::new(2600);
+                        && self.stop_time
+                            < game_state.globals.in_game_time
+                                + TimeDelta::from_hours(2);
 
                 let tile = *tile;
                 let is_adjacent = distances.get_opt(tile) == Some(&1);

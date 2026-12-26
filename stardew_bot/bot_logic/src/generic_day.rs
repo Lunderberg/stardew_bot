@@ -253,7 +253,7 @@ impl BotGoal for GenericDay {
                         .clone()
                         .buy_missing_seeds(false)
                         .craft_missing(false)
-                        .stop_time(1100)
+                        .stop_time(1400)
                         .opportunistic_clay_farming(6),
                 )
                 .then_if(
