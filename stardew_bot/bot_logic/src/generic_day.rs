@@ -238,6 +238,13 @@ impl BotGoal for GenericDay {
                     game_state.daily.is_raining,
                 )
         } else if (6..12).contains(&current_day) && !main_crop_planted {
+            // If we can upgrade the axe on day 6, great.  If not,
+            // then skip the upgrade for now, since we want to upgrade
+            // the pickaxe on days 8/10/12 in order to have the
+            // Iridium Pickaxe prior to the Desert Festival.
+            let should_upgrade_axe =
+                game_state.current_axe()?.is_some() && current_day == 6;
+
             let mine_delving = MineDelvingGoal::new();
             stack
                 .then(HarvestCropsGoal::new())
@@ -273,9 +280,9 @@ impl BotGoal for GenericDay {
                     InventoryGoal::current()
                         .with(ItemId::AXE)
                         .with(ItemId::COPPER_BAR.with_count(5)),
-                    game_state.current_axe()?.is_some(),
+                    should_upgrade_axe,
                 )
-                .then(UpgradeToolGoal::new(ItemId::AXE))
+                .then_if(UpgradeToolGoal::new(ItemId::AXE), should_upgrade_axe)
                 .then_if(
                     GiveGiftGoal::new(
                         "Pam",
