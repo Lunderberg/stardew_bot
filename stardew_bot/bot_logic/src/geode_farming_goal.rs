@@ -2,9 +2,10 @@ use game_state::{GameState, ItemId, ObjectKind, StoneKind};
 use geometry::Vector;
 
 use crate::{
-    Error, GameStateExt as _, GoToDepth, MaintainStaminaGoal,
-    PauseForItemPickup, UseItemOnTile,
-    bot_logic::{ActionCollector, BotGoal, BotGoalResult},
+    AttackNearbyEnemy, Error, GameStateExt as _, GoToDepth, ItemIterExt as _,
+    ItemLookupExt as _, LocationExt as _, MaintainStaminaGoal, MovementGoal,
+    PauseForItemPickup, StepCountForLuck, UseItemOnTile,
+    bot_logic::{ActionCollector, BotGoal, BotGoalResult, LogicStack},
     predictors::MineStonePredictor,
 };
 
@@ -67,28 +68,92 @@ impl GeodeFarmingGoal {
 
     pub fn iter_geodes(
         game_state: &GameState,
-    ) -> Result<impl Iterator<Item = ItemId>, Error> {
+    ) -> Result<impl Iterator<Item = (i32, ItemId)>, Error> {
         let predictor = MineStonePredictor::new(game_state)?;
-        let iter = Self::iter_tiles()
-            .flat_map(move |(depth, tile)| {
-                let prediction = predictor
-                    .clone()
-                    .mineshaft_level(depth)
-                    .drop_from_stone(tile, &StoneKind::Normal);
-                let geode_kind = match depth {
-                    ..40 => ItemId::GEODE,
-                    40..80 => ItemId::FROZEN_GEODE,
-                    80.. => ItemId::MAGMA_GEODE,
-                };
-                [
-                    (geode_kind, prediction.geode),
-                    (ItemId::OMNI_GEODE, prediction.omnigeode),
-                ]
-            })
+        let iter = Self::iter_tiles().flat_map(move |(depth, tile)| {
+            let prediction = predictor
+                .clone()
+                .mineshaft_level(depth)
+                .drop_from_stone(tile, &StoneKind::Normal);
+            let geode_kind = match depth {
+                ..40 => ItemId::GEODE,
+                40..80 => ItemId::FROZEN_GEODE,
+                80.. => ItemId::MAGMA_GEODE,
+            };
+            [
+                (geode_kind, prediction.geode),
+                (ItemId::OMNI_GEODE, prediction.omnigeode),
+            ]
+            .into_iter()
             .filter(|(_, will_drop)| *will_drop)
-            .map(|(id, _)| id);
+            .map(move |(id, _)| (depth, id))
+        });
 
         Ok(iter)
+    }
+
+    fn check_for_pickups(
+        &self,
+        game_state: &GameState,
+    ) -> Result<Option<LogicStack>, Error> {
+        let loc = game_state.current_room()?;
+
+        let has_max_magnetism =
+            game_state.player.magnetic_radius_tiles() >= 6.0;
+        if has_max_magnetism {
+            // We already have the maximum magnetism, so no further
+            // search is required.
+            return Ok(None);
+        }
+
+        let available = game_state
+            .player
+            .inventory
+            .iter_items()
+            .chain(game_state.iter_stored_items("Mine")?)
+            .item_counts();
+        if available.item_count(&ItemId::IRON_BAR) < 5
+            || available.item_count(&ItemId::SOLAR_ESSENCE) >= 5
+        {
+            // Solar essence is not currently the limiting factor in
+            // making a Glowstone Ring to get the improved magnetism.
+            return Ok(None);
+        }
+
+        let distances = loc
+            .pathfinding(&game_state.statics)
+            .scaled_distances(game_state.player.tile());
+        let opt_enemy = loc.characters.iter().find(|character| {
+            character.is_monster()
+                && character
+                    .item_drops
+                    .iter()
+                    .any(|drop| drop == &ItemId::SOLAR_ESSENCE)
+                && distances
+                    .get_opt(character.tile())
+                    .map(|&dist| dist < 10000)
+                    .unwrap_or(false)
+        });
+        let Some(enemy) = opt_enemy else {
+            return Ok(None);
+        };
+
+        let room_name = game_state.player.room_name.clone();
+        let current_tick = game_state.globals.game_tick;
+        let num_enemies = loc.characters.len();
+        let stack = MovementGoal::new(loc.name.clone(), enemy.tile().into())
+            .cancel_if(move |game_state| {
+                let Ok(loc) = game_state.current_room() else {
+                    return true;
+                };
+                loc.name != room_name
+                    || loc.characters.len() != num_enemies
+                    || current_tick + 120 < game_state.globals.game_tick
+            })
+            .with_interrupt(AttackNearbyEnemy::new())
+            .with_interrupt(StepCountForLuck::new());
+
+        Ok(Some(stack))
     }
 }
 
@@ -142,6 +207,10 @@ impl BotGoal for GeodeFarmingGoal {
         let pickup = PauseForItemPickup::new();
         if !pickup.is_completed(game_state)? {
             return Ok(pickup.into());
+        }
+
+        if let Some(collect) = self.check_for_pickups(game_state)? {
+            return Ok(collect.into());
         }
 
         let current_depth = loc
