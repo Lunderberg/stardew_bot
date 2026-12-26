@@ -544,7 +544,6 @@ impl MineDelvingGoal {
     }
 
     fn preferred_mining_region(
-        &self,
         game_state: &GameState,
     ) -> Result<Option<MiningRegion>, Error> {
         let farm = game_state.get_room("Farm")?;
@@ -571,8 +570,8 @@ impl MineDelvingGoal {
             )
             .item_counts();
 
-        let reached_bottom =
-            game_state.globals.lowest_mine_level_reached >= 120;
+        let deepest_level = game_state.globals.lowest_mine_level_reached;
+        let reached_bottom = deepest_level >= 120;
 
         let opt_region_for_bundle = game_state
             .iter_reserved_items()?
@@ -617,8 +616,9 @@ impl MineDelvingGoal {
             .iter()
             .filter(|obj| matches!(obj.kind, ObjectKind::CraftingMachine(_)))
             .count();
+
         let preferred_region =
-            if GeodeFarmingGoal::iter_geodes(game_state)?.unique().count() >= 3
+            if GeodeFarmingGoal::iter_geodes(game_state)?.unique().count() >= 2
             {
                 // There's enough variety of geodes that we should
                 // prioritize getting them for cash.
@@ -809,8 +809,19 @@ impl MineDelvingGoal {
             (lowest_level / 5) * 5
         };
 
-        let preferred_region = self.preferred_mining_region(game_state)?;
-        let go_to_depth = if elevator_depth == 0 {
+        let preferred_region = Self::preferred_mining_region(game_state)?;
+        let go_to_depth = if preferred_region.is_none() {
+            if GeodeFarmingGoal::iter_geodes(game_state)?
+                .any(|(depth, _)| depth > elevator_depth)
+            {
+                elevator_depth
+            } else {
+                // It's worth geode-farming, and we have enough
+                // elevator levels unlocked to do so.
+                let farming = GeodeFarmingGoal::new();
+                return Ok(farming.into());
+            }
+        } else if elevator_depth == 0 {
             1
         } else if elevator_depth < 40 {
             elevator_depth
@@ -830,14 +841,8 @@ impl MineDelvingGoal {
             80
         } else if elevator_depth < 120 {
             elevator_depth
-        } else if matches!(preferred_region, Some(MiningRegion::Gold)) {
-            100
         } else {
-            // After reaching the bottom of the mines, if we don't
-            // need to be mining at a particular layer, switch over to
-            // geode-farming.
-            let farming = GeodeFarmingGoal::new();
-            return Ok(farming.into());
+            100
         };
 
         let goal = GoToDepth::new(go_to_depth);
@@ -1006,8 +1011,10 @@ impl MineSingleLevel {
             return Ok(true);
         }
 
-        if self.mineshaft_level / 5
-            < game_state.globals.lowest_mine_level_reached / 5
+        let deepest_level = game_state.globals.lowest_mine_level_reached;
+        let elevator_level = 5 * (deepest_level / 5);
+
+        if self.mineshaft_level < elevator_level
             && self.mineshaft_level % 10 != 0
         {
             // We are revisiting this level for ore.
@@ -1044,6 +1051,24 @@ impl MineSingleLevel {
                 // Therefore, let's just go back to the surface and
                 // re-roll the level for a better layout.
                 return Ok(true);
+            }
+        }
+
+        if self.mineshaft_level % 5 == 0 {
+            match MineDelvingGoal::preferred_mining_region(game_state)? {
+                Some(MiningRegion::Copper)
+                    if (0..40).contains(&self.mineshaft_level) => {}
+                Some(MiningRegion::Iron)
+                    if (40..80).contains(&self.mineshaft_level)
+                        && deepest_level >= 40 => {}
+                Some(MiningRegion::Gold)
+                    if (80..120).contains(&self.mineshaft_level)
+                        && deepest_level >= 80 => {}
+                None if GeodeFarmingGoal::iter_geodes(game_state)?
+                    .any(|(depth, _)| depth > elevator_level) => {}
+                _ => {
+                    return Ok(true);
+                }
             }
         }
 
