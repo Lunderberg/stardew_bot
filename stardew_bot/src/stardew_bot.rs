@@ -722,21 +722,17 @@ impl StardewBot {
         };
 
         for (depth, tile) in GeodeFarmingGoal::iter_tiles() {
-            for generated_ladder in [false, true] {
-                let prediction = predictor
-                    .clone()
-                    .mineshaft_level(depth)
-                    .generated_ladder(generated_ladder)
-                    .drop_from_stone(tile, &StoneKind::Normal);
-                if prediction.has_drop() {
-                    println!(
-                        "At depth {depth}, \
-                         if ladder {} generated in level-gen, \
-                         stone at tile {tile} \
-                         will drop {prediction}",
-                        if generated_ladder { "was" } else { "was not" },
-                    );
-                }
+            let prediction = predictor
+                .clone()
+                .mineshaft_level(depth)
+                .generated_ladder(false)
+                .drop_from_stone(tile, &StoneKind::Normal);
+            if prediction.has_drop() {
+                println!(
+                    "At depth {depth}, \
+                     stone at tile {tile} \
+                     will drop {prediction}",
+                );
             }
         }
 
