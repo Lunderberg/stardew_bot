@@ -45,6 +45,7 @@ struct SmeltingPlan {
     copper_bars: usize,
     iron_bars: usize,
     gold_bars: usize,
+    iridium_bars: usize,
     quartz: usize,
     fire_quartz: usize,
 }
@@ -146,6 +147,7 @@ impl SmeltingPlan {
         let mut iron_ore = get_available(&ItemId::IRON_ORE);
         let mut iron_bars = get_available(&ItemId::IRON_BAR);
         let mut gold_ore = get_available(&ItemId::GOLD_ORE);
+        let mut iridium_ore = get_available(&ItemId::IRIDIUM_ORE);
         let mut stone = get_available(&ItemId::STONE);
         let mut coal = get_available(&ItemId::COAL);
         let mut quartz = get_available(&ItemId::QUARTZ);
@@ -195,6 +197,7 @@ impl SmeltingPlan {
             copper_bars: 0,
             iron_bars: 0,
             gold_bars: 0,
+            iridium_bars: 0,
             quartz: 0,
             fire_quartz: 0,
         };
@@ -233,6 +236,11 @@ impl SmeltingPlan {
                 required_refined_quartz -= quartz_to_smelt;
             }
 
+            let new_iridium_bars = limiting_factor([
+                iridium_ore / 5,
+                coal,
+                num_available_furnaces,
+            ]);
             let new_gold_bars =
                 limiting_factor([gold_ore / 5, coal, num_available_furnaces]);
             let new_iron_bars =
@@ -263,7 +271,12 @@ impl SmeltingPlan {
                 [for_gold, for_iron, for_copper].into_iter().max().unwrap()
             };
 
-            if new_gold_bars > 0 {
+            if new_iridium_bars > 0 {
+                plan.iridium_bars += new_iridium_bars;
+                iridium_ore -= 5 * new_iridium_bars;
+                coal -= new_iridium_bars;
+                num_available_furnaces -= new_iridium_bars;
+            } else if new_gold_bars > 0 {
                 plan.gold_bars += new_gold_bars;
                 gold_ore -= 5 * new_gold_bars;
                 coal -= new_gold_bars;
@@ -377,6 +390,9 @@ impl MineDelvingGoal {
             ItemId::IRON_ORE.with_count(1000),
             ItemId::IRON_BAR.with_count(1000),
             ItemId::GOLD_ORE.with_count(1000),
+            ItemId::GOLD_BAR.with_count(1000),
+            ItemId::IRIDIUM_ORE.with_count(1000),
+            ItemId::IRIDIUM_BAR.with_count(1000),
             ItemId::FURNACE.with_count(1000),
         ]
         .into_iter()
@@ -418,12 +434,15 @@ impl MineDelvingGoal {
             .with(ItemId::COAL.with_count(
                 plan.fire_quartz
                     + plan.quartz
+                    + plan.copper_bars
                     + plan.iron_bars
-                    + plan.copper_bars,
+                    + plan.gold_bars
+                    + plan.iridium_bars,
             ))
             .with(ItemId::COPPER_ORE.with_count(plan.copper_bars * 5))
             .with(ItemId::IRON_ORE.with_count(plan.iron_bars * 5))
             .with(ItemId::GOLD_ORE.with_count(plan.gold_bars * 5))
+            .with(ItemId::IRIDIUM_ORE.with_count(plan.iridium_bars * 5))
             .with(ItemId::QUARTZ.with_count(plan.quartz))
             .with(ItemId::FIRE_QUARTZ.with_count(plan.fire_quartz));
 
@@ -432,7 +451,8 @@ impl MineDelvingGoal {
             .chain(std::iter::repeat_n(ItemId::QUARTZ, plan.quartz))
             .chain(std::iter::repeat_n(ItemId::COPPER_ORE, plan.copper_bars))
             .chain(std::iter::repeat_n(ItemId::IRON_ORE, plan.iron_bars))
-            .chain(std::iter::repeat_n(ItemId::GOLD_ORE, plan.gold_bars));
+            .chain(std::iter::repeat_n(ItemId::GOLD_ORE, plan.gold_bars))
+            .chain(std::iter::repeat_n(ItemId::IRIDIUM_ORE, plan.iridium_bars));
 
         let iter_existing_furnaces = loc
             .objects
