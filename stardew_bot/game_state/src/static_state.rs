@@ -42,7 +42,7 @@ pub struct Bundle {
 
 #[derive(Debug, Clone)]
 pub enum BundleIngredient {
-    Gold(usize),
+    Gold(i32),
     Item(Item),
 }
 
@@ -597,6 +597,18 @@ impl Bundle {
             })
     }
 
+    pub fn gp_cost(&self, flags: &[bool]) -> i32 {
+        self.ingredients
+            .iter()
+            .zip(flags)
+            .filter(|(_, done)| !**done)
+            .filter_map(|(ingredient, _)| match ingredient {
+                BundleIngredient::Gold(cost) => Some(*cost as i32),
+                BundleIngredient::Item(_) => None,
+            })
+            .sum()
+    }
+
     pub fn iter_remaining_items<'a>(
         &'a self,
         flags: &'a [bool],
@@ -637,6 +649,15 @@ impl Bundle {
             "Boiler Room" => Some(Vector::new(63, 14)),
             "Vault" => Some(Vector::new(55, 6)),
             _ => None,
+        }
+    }
+}
+
+impl BundleIngredient {
+    pub fn price(&self) -> i32 {
+        match self {
+            BundleIngredient::Gold(cost) => *cost,
+            BundleIngredient::Item(item) => item.stack_price(),
         }
     }
 }

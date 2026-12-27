@@ -14,6 +14,7 @@ pub struct JunimoMenu {
     pub player_item_locations: Vec<Vector<isize>>,
     pub held_item: Option<Item>,
     pub present_button: Option<Vector<isize>>,
+    pub purchase_button: Option<Vector<isize>>,
     pub back_button: Vector<isize>,
     pub exit_button: Vector<isize>,
 }
@@ -43,6 +44,7 @@ impl JunimoMenu {
              player_item_locations: &Vec<Vector<isize>>,
              held_item: Option<&Item>,
              present_button: Option<&Vector<isize>>,
+             purchase_button: Option<&Vector<isize>>,
              back_button: &Vector<isize>,
              exit_button: &Vector<isize>| {
                 let bundle_buttons = bundle_buttons
@@ -55,6 +57,7 @@ impl JunimoMenu {
                     player_item_locations: player_item_locations.clone(),
                     held_item: held_item.cloned(),
                     present_button: present_button.cloned(),
+                    purchase_button: purchase_button.cloned(),
                     back_button: *back_button,
                     exit_button: *exit_button,
                 })
@@ -122,6 +125,13 @@ impl JunimoMenu {
                 } else {
                     None
                 };
+
+                let purchase_button = if menu.purchaseButton.is_some() {
+                    center_of_gui_rect(menu.purchaseButton)
+                } else {
+                    None
+                };
+
                 let back_button = center_of_gui_rect(menu.backButton);
                 let exit_button = center_of_gui_rect(menu.upperRightCloseButton);
 
@@ -132,6 +142,7 @@ impl JunimoMenu {
                         player_item_locations,
                         held_item,
                         present_button,
+                        purchase_button,
                         back_button,
                         exit_button,
                     )

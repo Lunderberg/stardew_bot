@@ -1,5 +1,5 @@
-use game_state::{Bundle, GameState, Item, ItemId, Menu};
-use itertools::Itertools as _;
+use game_state::{Bundle, BundleIngredient, GameState, Item, ItemId, Menu};
+use itertools::{Either, Itertools as _};
 
 use crate::{
     ActivateTile, Error, GameAction, GameStateExt as _, InventoryGoal,
@@ -7,11 +7,13 @@ use crate::{
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
 
-pub struct TurnInBundlesGoal {}
+pub struct TurnInBundlesGoal {
+    bundle_tick: Option<i32>,
+}
 
 impl TurnInBundlesGoal {
     pub fn new() -> Self {
-        Self {}
+        Self { bundle_tick: None }
     }
 
     pub fn is_completed(&self, game_state: &GameState) -> Result<bool, Error> {
@@ -63,7 +65,9 @@ impl TurnInBundlesGoal {
         &self,
         game_state: &'a GameState,
         include_partial_bundles: bool,
-    ) -> Result<impl Iterator<Item = (&'a Bundle, Item)> + 'a, Error> {
+    ) -> Result<impl Iterator<Item = (&'a Bundle, Option<Item>)> + 'a, Error>
+    {
+        let money = game_state.player.current_money;
         let mut available = if game_state.player.room_name == "CommunityCenter"
         {
             game_state.player.inventory.iter_items().item_counts()
@@ -105,14 +109,15 @@ impl TurnInBundlesGoal {
                     flags.iter().map(|&b| b as usize).sum::<usize>();
 
                 let num_completable = bundle
-                    .iter_items()
+                    .ingredients
+                    .iter()
                     .zip(flags)
-                    .filter(|(item, done)| {
-                        if **done {
-                            return true;
+                    .filter(|(ingredient, done)| match (ingredient, done) {
+                        (_, true) => true,
+                        (BundleIngredient::Item(item), _) => {
+                            available.item_count(&item.id) >= item.count
                         }
-                        let num_available = available.item_count(&item.id);
-                        num_available >= item.count
+                        (BundleIngredient::Gold(cost), _) => money >= *cost,
                     })
                     .count();
 
@@ -132,44 +137,66 @@ impl TurnInBundlesGoal {
                 )
             })
             .scan(
-                0usize,
+                (0usize, 0i32),
                 |cumsum, (bundle, flags, num_completed, _, is_completable)| {
-                    let prev_completed_bundles = *cumsum;
+                    let prev_completed_bundles = cumsum.0;
                     if is_completable
                         && prev_completed_bundles
                             >= bundle.num_bundles_to_unlock()
                     {
-                        *cumsum += 1;
+                        cumsum.0 += 1;
+                        cumsum.1 += bundle.gp_cost(flags);
                     }
-                    Some((bundle, flags, num_completed, prev_completed_bundles))
+                    Some((
+                        bundle,
+                        flags,
+                        num_completed,
+                        prev_completed_bundles,
+                        cumsum.1,
+                    ))
                 },
             )
-            .filter(|(bundle, _, num_completed, _)| {
+            .filter(|(bundle, _, num_completed, _, _)| {
                 *num_completed < bundle.num_required
             })
-            .filter(|(bundle, _, _, prev_completed_bundles)| {
+            .filter(move |(_, _, _, _, inclusive_gp_cost)| {
+                money >= *inclusive_gp_cost
+            })
+            .filter(|(bundle, _, _, prev_completed_bundles, _)| {
                 *prev_completed_bundles >= bundle.num_bundles_to_unlock()
             })
-            .flat_map(move |(bundle, flags, num_completed, _)| {
+            .flat_map(move |(bundle, flags, num_completed, _, _)| {
                 bundle
-                    .iter_items()
+                    .ingredients
+                    .iter()
                     .zip(flags)
                     .filter(|(_, done)| !**done)
-                    .map(|(item, _)| item)
-                    .filter(|item| available.item_count(&item.id) >= item.count)
-                    .sorted_by_key(|item| item.stack_price())
+                    .map(|(ingredient, _)| ingredient)
+                    .filter(|ingredient| match ingredient {
+                        BundleIngredient::Item(item) => {
+                            available.item_count(&item.id) >= item.count
+                        }
+                        BundleIngredient::Gold(_) => true,
+                    })
+                    .sorted_by_key(|ingredient| ingredient.price())
                     .take(bundle.num_required - num_completed)
-                    .map(move |item| (bundle, item))
+                    .map(move |ingredient| (bundle, ingredient))
             })
-            .flat_map(move |(bundle, item)| {
-                let num_available = available_copy.item_count(&item.id);
+            .flat_map(move |(bundle, ingredient)| match ingredient {
+                BundleIngredient::Gold(_) => {
+                    Either::Left(std::iter::once((bundle, None)))
+                }
+                BundleIngredient::Item(item) => {
+                    let num_available = available_copy.item_count(&item.id);
 
-                let have_enough = num_available >= item.count;
-                available_copy
-                    .iter_items_with_quality(item)
-                    .filter(move |_| have_enough)
-                    .map(|(id, count)| id.with_count(count))
-                    .map(move |item| (bundle, item))
+                    let have_enough = num_available >= item.count;
+                    let iter = available_copy
+                        .iter_items_with_quality(item)
+                        .filter(move |_| have_enough)
+                        .map(|(id, count)| id.with_count(count))
+                        .map(move |item| (bundle, Some(item)));
+                    Either::Right(iter)
+                }
             })
             .take(num_inventory_slots.saturating_sub(1));
 
@@ -187,7 +214,19 @@ impl BotGoal for TurnInBundlesGoal {
         game_state: &GameState,
         actions: &mut ActionCollector,
     ) -> Result<BotGoalResult, Error> {
-        let Some((next_bundle, next_item)) =
+        if self
+            .bundle_tick
+            .take_if(|tick| game_state.globals.game_mode_tick != *tick)
+            .is_some()
+        {
+            // Completing rooms can cause changes to the walkability
+            // of tiles within the Community Center.  It's too slow to
+            // read these on each frame, so these are only updated on
+            // request from a `BotGoal`.
+            actions.refresh_current_location();
+        }
+
+        let Some((next_bundle, opt_next_item)) =
             self.to_turn_in(game_state, true)?.next()
         else {
             let cleanup = MenuCloser::new();
@@ -204,7 +243,7 @@ impl BotGoal for TurnInBundlesGoal {
 
             let prepare = InventoryGoal::empty().with_exactly(
                 self.to_turn_in(game_state, true)?
-                    .map(|(_, item)| item)
+                    .filter_map(|(_, opt_item)| opt_item)
                     .item_counts()
                     .into_iter()
                     .map(|(id, count)| id.with_count(count)),
@@ -255,20 +294,29 @@ impl BotGoal for TurnInBundlesGoal {
             return Ok(BotGoalResult::InProgress);
         };
 
-        let item_slot = game_state
-            .player
-            .inventory
-            .current_slot(&next_item.id)
-            .ok_or_else(|| {
-                Error::ExpectedItemInInventory(next_item.id.clone())
-            })?;
-        let item_pixel = menu.player_item_locations[item_slot];
+        if let Some(item) = opt_next_item {
+            let item_slot = game_state
+                .player
+                .inventory
+                .current_slot(&item.id)
+                .ok_or_else(|| {
+                    Error::ExpectedItemInInventory(item.id.clone())
+                })?;
+            let item_pixel = menu.player_item_locations[item_slot];
 
-        actions.do_action(GameAction::HoldLeftShift);
-        actions.do_action(GameAction::MouseOverPixel(item_pixel));
-        if game_state.inputs.holding_left_shift() {
+            actions.do_action(GameAction::HoldLeftShift);
+            actions.do_action(GameAction::MouseOverPixel(item_pixel));
+            if game_state.inputs.holding_left_shift() {
+                actions.do_action(GameAction::LeftClick);
+            }
+        } else if let Some(purchase) = menu.purchase_button {
+            actions.do_action(GameAction::MouseOverPixel(purchase));
             actions.do_action(GameAction::LeftClick);
+        } else {
+            panic!("Neither bundle ingredient nor purchaseable bundle");
         }
+
+        self.bundle_tick = Some(game_state.globals.game_mode_tick);
         Ok(BotGoalResult::InProgress)
     }
 }
