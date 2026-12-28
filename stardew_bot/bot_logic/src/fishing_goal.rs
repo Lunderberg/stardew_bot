@@ -6,14 +6,13 @@ use itertools::Either;
 use crate::{
     BuyFromMerchantGoal, CraftItemGoal, DiscardItemGoal, EquipGear, Error,
     FishInBubbles, ForagingGoal, GameAction, GameStateExt as _, InventoryGoal,
-    ItemIterExt as _, ItemLookupExt as _, LoadUpFishingRod,
-    MaintainStaminaGoal, MenuCloser, PickUpMachine, RepairBeachBridgeGoal,
-    SelectItemGoal, SellToMerchantGoal, StepCountForLuck, UseItem,
-    UseItemOnTile, WaitUntilTimeOfDay,
+    ItemLookupExt as _, LoadUpFishingRod, MaintainStaminaGoal, MenuCloser,
+    PickUpMachine, RepairBeachBridgeGoal, SelectItemGoal, SellToMerchantGoal,
+    StepCountForLuck, UseItem, UseItemOnTile, WaitUntilTimeOfDay,
 };
 use game_state::{
-    GameState, Inventory, Item, ItemCategory, ItemId, Key, ObjectKind,
-    TimeDelta, Timestamp,
+    GameState, Inventory, Item, ItemCategory, ItemId, ItemSet as _, Key,
+    ObjectKind, TimeDelta, Timestamp,
 };
 
 use super::{

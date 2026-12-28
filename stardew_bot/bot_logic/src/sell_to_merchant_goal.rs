@@ -1,5 +1,5 @@
 use crate::{Error, GameAction, GoToActionTile, TransferSize};
-use game_state::{GameState, Item, ItemSet};
+use game_state::{GameState, Item, ItemOrItemRef as _, ItemSet};
 
 use super::{
     MenuCloser,
@@ -31,14 +31,14 @@ impl SellToMerchantGoal {
 
     pub fn sell_all(mut self, items: impl ItemSet) -> Self {
         for item in items.iter_item_set() {
-            self.items.push(item.with_count(0));
+            self.items.push(item.item_id().with_count(0));
         }
         self
     }
 
     pub fn sell_down_to(mut self, items: impl ItemSet) -> Self {
         for item in items.iter_item_set() {
-            self.items.push(item);
+            self.items.push(item.item());
         }
         self
     }

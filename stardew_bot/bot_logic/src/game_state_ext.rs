@@ -4,8 +4,8 @@ use geometry::Vector;
 use itertools::Itertools as _;
 
 use game_state::{
-    GameState, Item, ItemCategory, ItemId, Location, ObjectKind, Quality,
-    ResourceClumpKind, ShopMenu, StaticState,
+    GameState, Item, ItemCategory, ItemId, ItemOrItemRef, ItemSet as _,
+    Location, ObjectKind, Quality, ResourceClumpKind, ShopMenu, StaticState,
 };
 
 use crate::{
@@ -470,103 +470,6 @@ impl ShopMenuExt for ShopMenu {
     }
 }
 
-mod detail {
-    use super::*;
-
-    pub trait ItemOrItemRef {
-        fn item_id(self) -> ItemId;
-        fn item_id_ref(&self) -> &ItemId;
-        fn count(&self) -> usize;
-    }
-    impl ItemOrItemRef for Item {
-        fn item_id(self) -> ItemId {
-            self.id
-        }
-        fn item_id_ref(&self) -> &ItemId {
-            &self.id
-        }
-        fn count(&self) -> usize {
-            self.count
-        }
-    }
-    impl ItemOrItemRef for &Item {
-        fn item_id(self) -> ItemId {
-            self.id.clone()
-        }
-        fn item_id_ref(&self) -> &ItemId {
-            &self.id
-        }
-        fn count(&self) -> usize {
-            self.count
-        }
-    }
-    impl ItemOrItemRef for (&ItemId, usize) {
-        fn item_id(self) -> ItemId {
-            self.0.clone()
-        }
-
-        fn item_id_ref(&self) -> &ItemId {
-            self.0
-        }
-
-        fn count(&self) -> usize {
-            self.1
-        }
-    }
-    impl ItemOrItemRef for (ItemId, usize) {
-        fn item_id(self) -> ItemId {
-            self.0
-        }
-
-        fn item_id_ref(&self) -> &ItemId {
-            &self.0
-        }
-
-        fn count(&self) -> usize {
-            self.1
-        }
-    }
-}
-
-pub trait ItemIterExt {
-    /// Collect the iterator into a lookup of the number of each item
-    /// available.  Items with different qualities are collected under
-    /// separate entries.
-    fn item_counts(self) -> HashMap<ItemId, usize>;
-
-    fn item_count(self, id: &ItemId) -> usize;
-}
-
-impl<Iter> ItemIterExt for Iter
-where
-    Iter: Iterator,
-    <Iter as Iterator>::Item: detail::ItemOrItemRef,
-{
-    fn item_counts(self) -> HashMap<ItemId, usize> {
-        use detail::ItemOrItemRef;
-
-        let mut counts = HashMap::new();
-        for item in self {
-            if let Some(prev) = counts.get_mut(item.item_id_ref()) {
-                *prev += item.count();
-            } else {
-                let count = item.count();
-                counts.insert(item.item_id(), count);
-            }
-        }
-
-        counts
-    }
-
-    fn item_count(self, id: &ItemId) -> usize {
-        use detail::ItemOrItemRef;
-
-        self.filter(|item| item.item_id_ref() == id)
-            .map(|item| item.count())
-            .sum()
-    }
-}
-
 pub trait ItemLookupExt {
     /// Returns the number of items that exactly match the specified
     /// item id.
@@ -586,7 +489,7 @@ pub trait ItemLookupExt {
         item: ItemType,
     ) -> impl Iterator<Item = (ItemId, usize)> + use<Self, ItemType>
     where
-        ItemType: detail::ItemOrItemRef;
+        ItemType: ItemOrItemRef;
 
     /// Remove an item from this lookup.
     fn remove_item(&mut self, id: &ItemId, count: usize);
@@ -608,7 +511,7 @@ impl ItemLookupExt for HashMap<ItemId, usize> {
         item: ItemType,
     ) -> impl Iterator<Item = (ItemId, usize)> + use<ItemType>
     where
-        ItemType: detail::ItemOrItemRef,
+        ItemType: ItemOrItemRef,
     {
         let item_id = item.item_id_ref();
         let mut num_remaining = item.count();

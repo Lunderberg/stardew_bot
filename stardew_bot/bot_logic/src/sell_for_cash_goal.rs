@@ -1,9 +1,9 @@
-use game_state::{GameState, Item, ItemCategory, Quality};
+use game_state::{GameState, Item, ItemCategory, ItemSet as _, Quality};
 use itertools::Itertools as _;
 
 use crate::{
-    Error, GameStateExt as _, InventoryGoal, ItemIterExt as _,
-    ItemLookupExt as _, MenuCloser, ShipItemGoal,
+    Error, GameStateExt as _, InventoryGoal, ItemLookupExt as _, MenuCloser,
+    ShipItemGoal,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
 

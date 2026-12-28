@@ -1,12 +1,12 @@
 use itertools::Itertools as _;
 use std::collections::HashSet;
 
-use game_state::{GameState, ItemId};
+use game_state::{GameState, ItemId, ItemSet as _};
 use geometry::Vector;
 
 use crate::{
     ActivateTile, BuyFromMerchantGoal, Error, GameStateExt as _,
-    ItemIterExt as _, ItemLookupExt as _, LocationExt as _, UseItemOnTile,
+    ItemLookupExt as _, LocationExt as _, UseItemOnTile,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
     predictors::CrabPotPredictor,
 };

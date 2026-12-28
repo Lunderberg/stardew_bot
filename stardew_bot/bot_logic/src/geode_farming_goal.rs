@@ -1,10 +1,10 @@
-use game_state::{GameState, ItemId, ObjectKind, StoneKind};
+use game_state::{GameState, ItemId, ItemSet as _, ObjectKind, StoneKind};
 use geometry::Vector;
 
 use crate::{
-    AttackNearbyEnemy, Error, GameStateExt as _, GoToDepth, ItemIterExt as _,
-    ItemLookupExt as _, LocationExt as _, MaintainStaminaGoal, MovementGoal,
-    PauseForItemPickup, StepCountForLuck, UseItemOnTile,
+    AttackNearbyEnemy, Error, GameStateExt as _, GoToDepth, ItemLookupExt as _,
+    LocationExt as _, MaintainStaminaGoal, MovementGoal, PauseForItemPickup,
+    StepCountForLuck, UseItemOnTile,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult, LogicStack},
     predictors::MineStonePredictor,
 };

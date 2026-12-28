@@ -5,11 +5,10 @@ use crate::{
     game_action_to_x11::apply_game_action,
 };
 
-use bot_logic::{
-    BotLogic, GameAction, GameStateExt as _, GeodePredictor, ItemIterExt as _,
-};
+use bot_logic::{BotLogic, GameAction, GameStateExt as _, GeodePredictor};
 use game_state::{
     BundleIngredient, GameReaderStats, GameStateReader, ItemCategory, ItemId,
+    ItemSet as _,
 };
 
 use env_var_flag::env_var_flag;

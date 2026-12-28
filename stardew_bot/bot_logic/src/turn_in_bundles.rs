@@ -1,9 +1,11 @@
-use game_state::{Bundle, BundleIngredient, GameState, Item, ItemId, Menu};
+use game_state::{
+    Bundle, BundleIngredient, GameState, Item, ItemId, ItemSet as _, Menu,
+};
 use itertools::{Either, Itertools as _};
 
 use crate::{
     ActivateTile, Error, GameAction, GameStateExt as _, InventoryGoal,
-    ItemIterExt as _, ItemLookupExt as _, MenuCloser,
+    ItemLookupExt as _, MenuCloser,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
 

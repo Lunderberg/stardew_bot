@@ -1,10 +1,10 @@
 use geometry::Direction;
 
 use crate::{
-    Error, GameAction, GameStateExt as _, ItemIterExt as _, StopMovingGoal,
+    Error, GameAction, GameStateExt as _, StopMovingGoal,
     predictors::StepCountPredictor,
 };
-use game_state::{GameState, ItemId, Timestamp};
+use game_state::{GameState, ItemId, ItemSet as _, Timestamp};
 
 use super::{
     LocationExt as _,

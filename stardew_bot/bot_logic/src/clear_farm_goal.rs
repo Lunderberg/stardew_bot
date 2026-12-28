@@ -3,9 +3,10 @@ use std::collections::{HashMap, HashSet};
 use geometry::Vector;
 use itertools::Itertools as _;
 
-use crate::{ClearTreeGoal, Error, FarmPlan, ItemIterExt as _, MovementGoal};
+use crate::{ClearTreeGoal, Error, FarmPlan, MovementGoal};
 use game_state::{
-    GameState, ItemId, ObjectKind, ResourceClumpKind, Timestamp, Tree, TreeKind,
+    GameState, ItemId, ItemSet as _, ObjectKind, ResourceClumpKind, Timestamp,
+    Tree, TreeKind,
 };
 
 use super::{
@@ -365,7 +366,7 @@ impl BotGoal for ClearFarmGoal {
             .map(|target_wood| -> Result<_, Error> {
                 let current_wood = game_state
                     .iter_accessible_items()?
-                    .item_count(&ItemId::WOOD);
+                    .sum_item_count(&ItemId::WOOD);
                 Ok(current_wood < target_wood)
             })
             .transpose()?

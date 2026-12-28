@@ -10,6 +10,9 @@ pub use timestamp::{TimeDelta, Timestamp};
 mod item_set;
 pub use item_set::ItemSet;
 
+mod item_or_item_ref;
+pub use item_or_item_ref::ItemOrItemRef;
+
 mod menu;
 pub use menu::*;
 

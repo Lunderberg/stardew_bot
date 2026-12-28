@@ -2,10 +2,10 @@ use itertools::Itertools as _;
 
 use crate::{
     Error, GameAction, GameStateExt as _, GoToActionTile, InventoryGoal,
-    ItemIterExt as _, ItemLookupExt as _, MenuCloser,
+    ItemLookupExt as _, MenuCloser,
 };
 use game_state::{
-    GameState, Item, ItemCategory, ItemId, SeededRng, StaticState,
+    GameState, Item, ItemCategory, ItemId, ItemSet as _, SeededRng, StaticState,
 };
 
 use super::{

@@ -7,11 +7,11 @@ use geometry::Vector;
 use itertools::Itertools as _;
 
 use crate::{
-    Error, GameAction, ItemIterExt as _, ItemLookupExt as _, MenuCloser,
-    bot_logic::LogicStack,
+    Error, GameAction, ItemLookupExt as _, MenuCloser, bot_logic::LogicStack,
 };
 use game_state::{
-    GameState, Item, ItemCategory, ItemId, ItemSet, Location, WeaponKind,
+    GameState, Item, ItemCategory, ItemId, ItemOrItemRef as _, ItemSet,
+    Location, WeaponKind,
 };
 
 use super::{
@@ -161,9 +161,9 @@ impl InventoryGoal {
 
     pub fn with_exactly(mut self, item_set: impl ItemSet) -> Self {
         for item in item_set.iter_item_set() {
-            let count = item.count;
+            let count = item.count();
             self.bounds.insert(
-                item.id,
+                item.item_id(),
                 Bounds {
                     min: Some(count),
                     max: Some(count),
@@ -175,9 +175,9 @@ impl InventoryGoal {
 
     pub fn with(mut self, item_set: impl ItemSet) -> Self {
         for item in item_set.iter_item_set() {
-            let count = item.count;
+            let count = item.count();
             self.bounds.insert(
-                item.id,
+                item.item_id(),
                 Bounds {
                     min: Some(count),
                     max: None,

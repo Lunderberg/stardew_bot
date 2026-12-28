@@ -154,6 +154,9 @@ pub use menu_closer::*;
 mod mine_delving_goal;
 pub use mine_delving_goal::*;
 
+mod smelt_ore;
+pub use smelt_ore::*;
+
 mod geode_farming_goal;
 pub use geode_farming_goal::*;
 

@@ -6,15 +6,14 @@ use itertools::{Either, Itertools as _};
 use crate::{
     ActivateTile, CollectNearbyItems, CraftItemGoal, EquipGear, Error,
     GameAction, GameStateExt as _, GeodeFarmingGoal, InventoryGoal,
-    ItemIterExt as _, ItemLookupExt as _, KeyEventInterrupt,
-    MaintainStaminaGoal, MoveAdjacentTo, MovementGoal, Pathfinding,
-    PauseForItemPickup, StepCountForLuck, UseItemOnTile,
-    bot_logic::LogicStackItem,
+    ItemLookupExt as _, KeyEventInterrupt, MaintainStaminaGoal, MoveAdjacentTo,
+    MovementGoal, OFFSETS_ELEVATOR_TO_FURNACE, Pathfinding, PauseForItemPickup,
+    SmeltOre, StepCountForLuck, UseItemOnTile,
     predictors::{MineBarrelPredictor, MineLevelPredictor, MineStonePredictor},
 };
 use game_state::{
-    GameState, Item, ItemCategory, ItemId, Location, MineralKind, ObjectKind,
-    StoneKind, TileMap, TimeDelta, Timestamp,
+    GameState, Item, ItemCategory, ItemId, ItemSet as _, Location, MineralKind,
+    ObjectKind, StoneKind, TileMap, TimeDelta, Timestamp,
 };
 
 use super::{
@@ -37,17 +36,6 @@ pub struct MineDelvingGoal {
 
 pub struct GoToDepth {
     depth: i32,
-}
-
-struct SmeltingPlan {
-    old_furnaces: usize,
-    new_furnaces: usize,
-    copper_bars: usize,
-    iron_bars: usize,
-    gold_bars: usize,
-    iridium_bars: usize,
-    quartz: usize,
-    fire_quartz: usize,
 }
 
 struct MineSingleLevel {
@@ -97,226 +85,6 @@ enum MiningRegion {
     Copper,
     Iron,
     Gold,
-}
-
-const OFFSETS_ELEVATOR_TO_FURNACE: [Vector<isize>; 20] = [
-    // Along back wall of mines
-    Vector::new(1, 1),
-    Vector::new(2, 1),
-    Vector::new(3, 1),
-    Vector::new(4, 1),
-    Vector::new(5, 1),
-    Vector::new(6, 1),
-    Vector::new(7, 1),
-    Vector::new(8, 1),
-    // Along right wall of mines
-    Vector::new(8, 2),
-    Vector::new(8, 3),
-    Vector::new(8, 4),
-    Vector::new(8, 5),
-    // A couple more in 2x2 blocks
-    Vector::new(2, 3),
-    Vector::new(3, 3),
-    Vector::new(5, 3),
-    Vector::new(6, 3),
-    Vector::new(2, 4),
-    Vector::new(3, 4),
-    Vector::new(5, 4),
-    Vector::new(6, 4),
-];
-
-// How much copper ore/coal should be reserved for crafting
-// cherry bombs, rather than immediately smelted.
-const CRAFTABLE_CHERRY_BOMBS: usize = 0;
-
-impl SmeltingPlan {
-    fn new(game_state: &GameState) -> Result<Self, Error> {
-        let mines = game_state.get_room("Mine")?;
-
-        let mut available = InventoryGoal::current()
-            .room("Mine")
-            .total_stored_and_carried(game_state)?;
-
-        ItemId::CHERRY_BOMB
-            .iter_recipe()
-            .into_iter()
-            .flatten()
-            .for_each(|(ingredient, count)| {
-                if let Some(current) = available.get_mut(&ingredient) {
-                    *current =
-                        current.saturating_sub(CRAFTABLE_CHERRY_BOMBS * count);
-                }
-            });
-
-        let get_available = |item: &ItemId| -> usize {
-            available.get(item).cloned().unwrap_or(0)
-        };
-        let mut copper_ore = get_available(&ItemId::COPPER_ORE);
-        let mut copper_bars = get_available(&ItemId::COPPER_BAR);
-        let mut iron_ore = get_available(&ItemId::IRON_ORE);
-        let mut iron_bars = get_available(&ItemId::IRON_BAR);
-        let mut gold_ore = get_available(&ItemId::GOLD_ORE);
-        let mut iridium_ore = get_available(&ItemId::IRIDIUM_ORE);
-        let mut stone = get_available(&ItemId::STONE);
-        let mut coal = get_available(&ItemId::COAL);
-        let mut quartz = get_available(&ItemId::QUARTZ);
-        let mut fire_quartz = get_available(&ItemId::FIRE_QUARTZ);
-
-        let mut required_refined_quartz = {
-            let num_required = game_state
-                .iter_reserved_items()?
-                .filter(|(id, _)| *id == &ItemId::REFINED_QUARTZ)
-                .map(|(_, count)| count)
-                .sum::<usize>();
-
-            let num_at_farm = game_state
-                .iter_stored_items("Farm")?
-                .filter(|item| item.id == ItemId::REFINED_QUARTZ)
-                .map(|item| item.count)
-                .sum::<usize>();
-
-            let num_at_mines = get_available(&ItemId::REFINED_QUARTZ);
-
-            num_required.saturating_sub(num_at_farm + num_at_mines)
-        };
-
-        let mut num_available_furnaces = 0;
-        let mut num_old_furnaces = 0;
-
-        mines
-            .objects
-            .iter()
-            .filter_map(|obj| obj.kind.as_furnace())
-            .for_each(|furnace| {
-                num_old_furnaces += 1;
-
-                let can_harvest = furnace.ready_to_harvest;
-                let can_load = furnace.held_item.is_none() || can_harvest;
-                if can_load {
-                    num_available_furnaces += 1;
-                }
-            });
-        let mut num_furnace_spaces = OFFSETS_ELEVATOR_TO_FURNACE
-            .len()
-            .saturating_sub(num_old_furnaces);
-
-        let mut plan = SmeltingPlan {
-            old_furnaces: num_old_furnaces,
-            new_furnaces: 0,
-            copper_bars: 0,
-            iron_bars: 0,
-            gold_bars: 0,
-            iridium_bars: 0,
-            quartz: 0,
-            fire_quartz: 0,
-        };
-
-        fn limiting_factor<const N: usize>(values: [usize; N]) -> usize {
-            values.into_iter().min().unwrap_or(0)
-        }
-
-        loop {
-            let fire_quartz_to_smelt = limiting_factor([
-                fire_quartz,
-                coal,
-                num_available_furnaces,
-                required_refined_quartz,
-            ]);
-            if fire_quartz_to_smelt > 0 {
-                plan.fire_quartz += fire_quartz_to_smelt;
-                fire_quartz -= fire_quartz_to_smelt;
-                coal -= fire_quartz_to_smelt;
-                num_available_furnaces -= fire_quartz_to_smelt;
-                required_refined_quartz = required_refined_quartz
-                    .saturating_sub(3 * fire_quartz_to_smelt);
-            }
-
-            let quartz_to_smelt = limiting_factor([
-                quartz,
-                coal,
-                num_available_furnaces,
-                required_refined_quartz,
-            ]);
-            if quartz_to_smelt > 0 {
-                plan.quartz += quartz_to_smelt;
-                quartz -= quartz_to_smelt;
-                coal -= quartz_to_smelt;
-                num_available_furnaces -= quartz_to_smelt;
-                required_refined_quartz -= quartz_to_smelt;
-            }
-
-            let new_iridium_bars = limiting_factor([
-                iridium_ore / 5,
-                coal,
-                num_available_furnaces,
-            ]);
-            let new_gold_bars =
-                limiting_factor([gold_ore / 5, coal, num_available_furnaces]);
-            let new_iron_bars =
-                limiting_factor([iron_ore / 5, coal, num_available_furnaces]);
-            let new_copper_bars =
-                limiting_factor([copper_ore / 5, coal, num_available_furnaces]);
-            let new_furnaces = {
-                let for_gold = limiting_factor([
-                    copper_ore / 20,
-                    stone / 25,
-                    gold_ore / 5,
-                    coal,
-                    num_furnace_spaces,
-                ]);
-                let for_iron = limiting_factor([
-                    copper_ore / 20,
-                    stone / 25,
-                    iron_ore / 5,
-                    coal,
-                    num_furnace_spaces,
-                ]);
-                let for_copper = limiting_factor([
-                    copper_ore / 25,
-                    stone / 25,
-                    coal,
-                    num_furnace_spaces,
-                ]);
-                [for_gold, for_iron, for_copper].into_iter().max().unwrap()
-            };
-
-            if new_iridium_bars > 0 {
-                plan.iridium_bars += new_iridium_bars;
-                iridium_ore -= 5 * new_iridium_bars;
-                coal -= new_iridium_bars;
-                num_available_furnaces -= new_iridium_bars;
-            } else if new_gold_bars > 0 {
-                plan.gold_bars += new_gold_bars;
-                gold_ore -= 5 * new_gold_bars;
-                coal -= new_gold_bars;
-                num_available_furnaces -= new_gold_bars;
-            } else if new_iron_bars > 0
-                && (iron_bars <= copper_bars || new_copper_bars == 0)
-            {
-                plan.iron_bars += new_iron_bars;
-                iron_bars += new_iron_bars;
-                iron_ore -= 5 * new_iron_bars;
-                coal -= new_iron_bars;
-                num_available_furnaces -= new_iron_bars;
-            } else if new_copper_bars > 0 {
-                plan.copper_bars += new_copper_bars;
-                copper_bars += new_copper_bars;
-                copper_ore -= 5 * new_copper_bars;
-                coal -= new_copper_bars;
-                num_available_furnaces -= new_copper_bars;
-            } else if new_furnaces > 0 {
-                plan.new_furnaces += new_furnaces;
-                num_available_furnaces += new_furnaces;
-                copper_ore -= new_furnaces * 20;
-                stone -= new_furnaces * 25;
-                num_furnace_spaces -= new_furnaces;
-            } else {
-                break;
-            }
-        }
-
-        Ok(plan)
-    }
 }
 
 impl Default for MineDelvingGoal {
@@ -424,100 +192,6 @@ impl MineDelvingGoal {
         Ok(prepare)
     }
 
-    fn start_smelting(
-        &self,
-        game_state: &GameState,
-    ) -> Result<Option<LogicStack>, Error> {
-        if game_state.player.room_name != "Mine" {
-            return Ok(None);
-        }
-
-        let loc = game_state.current_room()?;
-
-        let plan = SmeltingPlan::new(game_state)?;
-
-        let prepare = InventoryGoal::current()
-            .room("Mine")
-            .craft_missing(true)
-            .with(ItemId::FURNACE.with_count(plan.new_furnaces))
-            .with(ItemId::COAL.with_count(
-                plan.fire_quartz
-                    + plan.quartz
-                    + plan.copper_bars
-                    + plan.iron_bars
-                    + plan.gold_bars
-                    + plan.iridium_bars,
-            ))
-            .with(ItemId::COPPER_ORE.with_count(plan.copper_bars * 5))
-            .with(ItemId::IRON_ORE.with_count(plan.iron_bars * 5))
-            .with(ItemId::GOLD_ORE.with_count(plan.gold_bars * 5))
-            .with(ItemId::IRIDIUM_ORE.with_count(plan.iridium_bars * 5))
-            .with(ItemId::QUARTZ.with_count(plan.quartz))
-            .with(ItemId::FIRE_QUARTZ.with_count(plan.fire_quartz));
-
-        let mut iter_smelt = std::iter::empty()
-            .chain(std::iter::repeat_n(ItemId::FIRE_QUARTZ, plan.fire_quartz))
-            .chain(std::iter::repeat_n(ItemId::QUARTZ, plan.quartz))
-            .chain(std::iter::repeat_n(ItemId::COPPER_ORE, plan.copper_bars))
-            .chain(std::iter::repeat_n(ItemId::IRON_ORE, plan.iron_bars))
-            .chain(std::iter::repeat_n(ItemId::GOLD_ORE, plan.gold_bars))
-            .chain(std::iter::repeat_n(ItemId::IRIDIUM_ORE, plan.iridium_bars));
-
-        let iter_existing_furnaces = loc
-            .objects
-            .iter()
-            .filter_map(|obj| {
-                obj.kind.as_furnace().map(|furnace| (obj.tile, furnace))
-            })
-            .map(|(tile, furnace)| {
-                let can_build = false;
-                let can_harvest = furnace.ready_to_harvest;
-                let can_load = furnace.held_item.is_none() || can_harvest;
-                (tile, can_build, can_harvest, can_load)
-            });
-
-        let mine_elevator = game_state.get_mine_elevator()?;
-        let iter_new_furnaces = OFFSETS_ELEVATOR_TO_FURNACE
-            .iter()
-            .skip(plan.old_furnaces)
-            .take(plan.new_furnaces)
-            .map(|offset| mine_elevator + *offset)
-            .map(|tile| {
-                let can_build = true;
-                let can_harvest = false;
-                let can_load = true;
-                (tile, can_build, can_harvest, can_load)
-            });
-
-        let stack = LogicStack::new().then(prepare).then_iter(
-            iter_existing_furnaces
-                .chain(iter_new_furnaces)
-                .flat_map(
-                    |(tile, can_build, can_harvest, can_load)|
-                      -> [Option<LogicStackItem>; 3] {
-
-                    let build_furnace = can_build.then(|| {
-                        UseItemOnTile::new(ItemId::FURNACE, "Mine", tile).into()
-                    });
-
-                    let take_complete = can_harvest
-                        .then(|| ActivateTile::new("Mine", tile).into());
-
-                    let start_new = can_load
-                        .then(|| {
-                            iter_smelt.next().map(|ore| {
-                                UseItemOnTile::new(ore, "Mine", tile).into()
-                            })
-                        })
-                        .flatten();
-                    [build_furnace, take_complete, start_new]
-                })
-                .flatten(),
-        );
-
-        Ok((stack.len() > 1).then_some(stack))
-    }
-
     fn upgrade_equipment(
         &self,
         game_state: &GameState,
@@ -610,10 +284,6 @@ impl MineDelvingGoal {
         let gold_bar = items.item_count(&ItemId::GOLD_BAR);
         let coal = items.item_count(&ItemId::COAL);
 
-        // Reserve copper ore/coal for cherry bombs
-        let copper_ore = copper_ore.saturating_sub(CRAFTABLE_CHERRY_BOMBS * 4);
-        let coal = coal.saturating_sub(CRAFTABLE_CHERRY_BOMBS);
-
         let effective_copper_bars = copper_bar + copper_ore / 5;
         let effective_iron_bars = iron_bar + iron_ore / 5;
         let effective_gold_bars = gold_bar + gold_ore / 5;
@@ -670,8 +340,12 @@ impl MineDelvingGoal {
         &self,
         game_state: &GameState,
     ) -> Result<Option<LogicStack>, Error> {
-        if let Some(start_smelting) = self.start_smelting(game_state)? {
-            return Ok(Some(start_smelting));
+        if game_state.player.room_name == "Mine" {
+            let goal = SmeltOre::new();
+
+            if !goal.is_completed(game_state)? {
+                return Ok(Some(goal.into()));
+            }
         }
 
         if let Some(upgrade) = self.upgrade_equipment(game_state)? {
@@ -1119,10 +793,8 @@ impl MineSingleLevel {
             return Ok(true);
         }
 
-        let smelting_plan = SmeltingPlan::new(game_state)?;
-        let can_smelt_bars =
-            smelting_plan.copper_bars > 0 || smelting_plan.iron_bars > 0;
-        if can_smelt_bars {
+        let smelt_ore = SmeltOre::new();
+        if !smelt_ore.is_completed(game_state)? {
             return Ok(true);
         }
 
