@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 
+from typing import Tuple
 from collections.abc import Iterator
 
 libc = ctypes.CDLL(None, use_errno=True)
@@ -192,7 +193,7 @@ def cp_reflink(src, dst):
 def run_container(
     bundle_path: pathlib.Path,
     command: list[str | pathlib.Path] | str | pathlib.Path | None = None,
-    mounts: list[str | (str, str)] | None = None,
+    mounts: list[str | Tuple[str, str]] | None = None,
     env: dict[str, str] | None = None,
     cwd: str | pathlib.Path | None = None,
 ):
