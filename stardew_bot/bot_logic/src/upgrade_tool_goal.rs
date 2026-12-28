@@ -10,6 +10,13 @@ pub struct UpgradeToolGoal {
     tool: ItemId,
 }
 
+enum UpgradeLevel {
+    Copper,
+    Steel,
+    Gold,
+    Iridium,
+}
+
 impl UpgradeToolGoal {
     pub fn new(tool: ItemId) -> Self {
         Self { tool }
@@ -19,32 +26,32 @@ impl UpgradeToolGoal {
         if self.tool == ItemId::AXE {
             ItemId::COPPER_AXE
         } else if self.tool == ItemId::COPPER_AXE {
-            ItemId::IRON_AXE
-        } else if self.tool == ItemId::IRON_AXE {
+            ItemId::STEEL_AXE
+        } else if self.tool == ItemId::STEEL_AXE {
             ItemId::GOLD_AXE
         } else if self.tool == ItemId::GOLD_AXE {
             ItemId::IRIDIUM_AXE
         } else if self.tool == ItemId::PICKAXE {
             ItemId::COPPER_PICKAXE
         } else if self.tool == ItemId::COPPER_PICKAXE {
-            ItemId::IRON_PICKAXE
-        } else if self.tool == ItemId::IRON_PICKAXE {
+            ItemId::STEEL_PICKAXE
+        } else if self.tool == ItemId::STEEL_PICKAXE {
             ItemId::GOLD_PICKAXE
         } else if self.tool == ItemId::GOLD_PICKAXE {
             ItemId::IRIDIUM_PICKAXE
         } else if self.tool == ItemId::HOE {
             ItemId::COPPER_HOE
         } else if self.tool == ItemId::COPPER_HOE {
-            ItemId::IRON_HOE
-        } else if self.tool == ItemId::IRON_HOE {
+            ItemId::STEEL_HOE
+        } else if self.tool == ItemId::STEEL_HOE {
             ItemId::GOLD_HOE
         } else if self.tool == ItemId::GOLD_HOE {
             ItemId::IRIDIUM_HOE
         } else if self.tool == ItemId::WATERING_CAN {
             ItemId::COPPER_WATERING_CAN
         } else if self.tool == ItemId::COPPER_WATERING_CAN {
-            ItemId::IRON_WATERING_CAN
-        } else if self.tool == ItemId::IRON_WATERING_CAN {
+            ItemId::STEEL_WATERING_CAN
+        } else if self.tool == ItemId::STEEL_WATERING_CAN {
             ItemId::GOLD_WATERING_CAN
         } else if self.tool == ItemId::GOLD_WATERING_CAN {
             ItemId::IRIDIUM_WATERING_CAN
@@ -53,16 +60,61 @@ impl UpgradeToolGoal {
         }
     }
 
-    fn material_cost(&self) -> Item {
-        // TODO: Based on the tool being upgraded, determine which
-        // bars are required in order to perform the upgrade.
-        ItemId::COPPER_BAR.with_count(5)
+    fn upgrade_level(&self) -> UpgradeLevel {
+        if self.tool == ItemId::AXE {
+            UpgradeLevel::Copper
+        } else if self.tool == ItemId::COPPER_AXE {
+            UpgradeLevel::Steel
+        } else if self.tool == ItemId::STEEL_AXE {
+            UpgradeLevel::Gold
+        } else if self.tool == ItemId::GOLD_AXE {
+            UpgradeLevel::Iridium
+        } else if self.tool == ItemId::PICKAXE {
+            UpgradeLevel::Copper
+        } else if self.tool == ItemId::COPPER_PICKAXE {
+            UpgradeLevel::Steel
+        } else if self.tool == ItemId::STEEL_PICKAXE {
+            UpgradeLevel::Gold
+        } else if self.tool == ItemId::GOLD_PICKAXE {
+            UpgradeLevel::Iridium
+        } else if self.tool == ItemId::HOE {
+            UpgradeLevel::Copper
+        } else if self.tool == ItemId::COPPER_HOE {
+            UpgradeLevel::Steel
+        } else if self.tool == ItemId::STEEL_HOE {
+            UpgradeLevel::Gold
+        } else if self.tool == ItemId::GOLD_HOE {
+            UpgradeLevel::Iridium
+        } else if self.tool == ItemId::WATERING_CAN {
+            UpgradeLevel::Copper
+        } else if self.tool == ItemId::COPPER_WATERING_CAN {
+            UpgradeLevel::Steel
+        } else if self.tool == ItemId::STEEL_WATERING_CAN {
+            UpgradeLevel::Gold
+        } else if self.tool == ItemId::GOLD_WATERING_CAN {
+            UpgradeLevel::Iridium
+        } else {
+            panic!("Unknown tool id: '{}'", self.tool)
+        }
     }
 
-    fn gp_cost(&self) -> i32 {
-        // TODO: Based on the tool being upgraded, check against the
-        // correct amount of required GP.
-        2000
+    fn material_cost(&self) -> Item {
+        match self.upgrade_level() {
+            UpgradeLevel::Copper => ItemId::COPPER_BAR,
+            UpgradeLevel::Steel => ItemId::IRON_BAR,
+            UpgradeLevel::Gold => ItemId::GOLD_BAR,
+            UpgradeLevel::Iridium => ItemId::IRIDIUM_BAR,
+        }
+        .with_count(5)
+    }
+
+    pub fn gp_cost(&self) -> i32 {
+        match self.upgrade_level() {
+            UpgradeLevel::Copper => 2000,
+            UpgradeLevel::Steel => 5000,
+            UpgradeLevel::Gold => 10000,
+            UpgradeLevel::Iridium => 25000,
+        }
     }
 
     pub fn is_completed(&self, game_state: &GameState) -> Result<bool, Error> {

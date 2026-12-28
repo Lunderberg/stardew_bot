@@ -257,8 +257,8 @@ impl PlantCropsGoal {
             .flat_map(|clump| {
                 let tool = match clump.kind {
                     ResourceClumpKind::Stump => ItemId::COPPER_AXE,
-                    ResourceClumpKind::LargeLog => ItemId::IRON_AXE,
-                    ResourceClumpKind::Boulder => ItemId::IRON_PICKAXE,
+                    ResourceClumpKind::LargeLog => ItemId::STEEL_AXE,
+                    ResourceClumpKind::Boulder => ItemId::STEEL_PICKAXE,
                     ResourceClumpKind::Meteorite => ItemId::GOLD_PICKAXE,
                     ResourceClumpKind::MineBoulder => ItemId::PICKAXE,
                     ResourceClumpKind::GiantCrop(_) => ItemId::AXE,

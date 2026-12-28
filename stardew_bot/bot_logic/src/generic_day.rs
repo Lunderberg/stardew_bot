@@ -1,7 +1,8 @@
 use crate::{
-    EggFestival, Error, GiveGiftGoal, ManageCrabPots, PickUpUpgradedTool,
-    SecondDay, SellForCashGoal, StepCountForLuck, TurnInBundlesGoal,
-    UpgradeBackpackGoal, UpgradeFishingRodGoal, UpgradeToolGoal,
+    EggFestival, Error, GiveGiftGoal, GoToRoomGoal, ManageCrabPots,
+    PickUpUpgradedTool, SecondDay, SellForCashGoal, StepCountForLuck,
+    TurnInBundlesGoal, UpgradeBackpackGoal, UpgradeFishingRodGoal,
+    UpgradeToolGoal,
 };
 use game_state::{GameState, ItemCategory, ItemId, Quality};
 
@@ -372,7 +373,51 @@ impl BotGoal for GenericDay {
                 )
                 .then(UpgradeFishingRodGoal::new().buy_tackle(true))
                 .then(MineDelvingGoal::new())
-        } else if current_day >= 6 {
+        } else if current_day < 5 {
+            stack
+                .then(HarvestCropsGoal::new())
+                .then(WaterCropsGoal::new())
+                .then(ExpandTreeFarm::new())
+                .then(FishingGoal::new(FishingLocation::Lake))
+        } else if [8, 10, 12].contains(&current_day)
+            && let Some(pickaxe) = game_state.current_pickaxe()?
+        {
+            // TODO: For days 10/12, will need to pick up the pickaxe
+            // before mining.
+            let tool_upgrade = UpgradeToolGoal::new(pickaxe.clone());
+            let mine_delving = MineDelvingGoal::new().stop_time(1500);
+            let vault_cash =
+                if game_state.globals.events_triggered.contains("ccVault") {
+                    0
+                } else {
+                    42500
+                };
+            stack
+                .then_if(mine_delving.prepare_at_farm(game_state)?, at_farm)
+                .then_if(
+                    InventoryGoal::current().with(
+                        ItemId::GEODES
+                            .into_iter()
+                            .map(|id| id.with_count(1000)),
+                    ),
+                    at_farm,
+                )
+                .then_if(GoToRoomGoal::new("Mine"), at_farm)
+                .then(mine_delving)
+                .then(
+                    GeodeCrackingGoal::new()
+                        .target_money(tool_upgrade.gp_cost() + vault_cash)
+                        .sell_minerals(true),
+                )
+                .then(tool_upgrade)
+                .then(ManageCrabPots::new().for_bundles(true))
+                .then(TurnInBundlesGoal::new())
+                .then(HarvestCropsGoal::new())
+                .then(plant_crops)
+                .then(WaterCropsGoal::new())
+                .then_if(ExpandTreeFarm::new(), current_day % 2 == 0)
+                .then(FishingGoal::new(FishingLocation::Lake))
+        } else {
             stack
                 .then(HarvestCropsGoal::new())
                 .then(plant_crops)
@@ -380,12 +425,6 @@ impl BotGoal for GenericDay {
                 .then(ManageCrabPots::new().for_bundles(true))
                 .then_if(ExpandTreeFarm::new(), current_day % 2 == 0)
                 .then(MineDelvingGoal::new())
-        } else {
-            stack
-                .then(HarvestCropsGoal::new())
-                .then(WaterCropsGoal::new())
-                .then(ExpandTreeFarm::new())
-                .then(FishingGoal::new(FishingLocation::Lake))
         };
 
         let stack = stack
