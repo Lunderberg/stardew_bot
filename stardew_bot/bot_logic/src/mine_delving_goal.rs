@@ -99,7 +99,7 @@ enum MiningRegion {
     Gold,
 }
 
-const OFFSETS_ELEVATOR_TO_FURNACE: [Vector<isize>; 12] = [
+const OFFSETS_ELEVATOR_TO_FURNACE: [Vector<isize>; 20] = [
     // Along back wall of mines
     Vector::new(1, 1),
     Vector::new(2, 1),
@@ -114,6 +114,15 @@ const OFFSETS_ELEVATOR_TO_FURNACE: [Vector<isize>; 12] = [
     Vector::new(8, 3),
     Vector::new(8, 4),
     Vector::new(8, 5),
+    // A couple more in 2x2 blocks
+    Vector::new(2, 3),
+    Vector::new(3, 3),
+    Vector::new(5, 3),
+    Vector::new(6, 3),
+    Vector::new(2, 4),
+    Vector::new(3, 4),
+    Vector::new(5, 4),
+    Vector::new(6, 4),
 ];
 
 // How much copper ore/coal should be reserved for crafting
