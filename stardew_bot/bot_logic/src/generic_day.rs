@@ -77,6 +77,9 @@ impl BotGoal for GenericDay {
 
         let need_early_battery = game_state.need_early_battery();
 
+        let at_farm = game_state.player.room_name == "Farm"
+            || game_state.player.room_name == "FarmHouse";
+
         let mut plant_crops = if current_day < 5 {
             PlantCropsGoal::new([ItemId::PARSNIP_SEEDS.with_count(60)])
                 .buy_missing_seeds(false)
@@ -310,7 +313,7 @@ impl BotGoal for GenericDay {
                 .then(plant_crops.clone().only_buy_missing_seeds())
                 .then(ManageCrabPots::new().for_bundles(true))
                 .then(plant_crops.clone())
-                .then(mine_delving.prepare_at_farm(game_state)?)
+                .then_if(mine_delving.prepare_at_farm(game_state)?, at_farm)
                 .then(
                     BuyFromMerchantGoal::new(
                         "Saloon",
@@ -320,7 +323,11 @@ impl BotGoal for GenericDay {
                 )
                 .then(BuyFromMerchantGoal::new(
                     "Blacksmith",
-                    ItemId::COAL.with_count(500),
+                    ItemId::COAL.with_count(100),
+                ))
+                .then(BuyFromMerchantGoal::new(
+                    "Blacksmith",
+                    ItemId::COPPER_ORE.with_count(500),
                 ))
                 .then_if(
                     ForagingGoal::new().location("Beach"),
@@ -345,8 +352,7 @@ impl BotGoal for GenericDay {
                         .with(ItemId::FROZEN_GEODE.with_count(1000))
                         .with(ItemId::MAGMA_GEODE.with_count(1000))
                         .with(ItemId::OMNI_GEODE.with_count(1000)),
-                    game_state.player.room_name == "Farm"
-                        || game_state.player.room_name == "FarmHouse",
+                    at_farm,
                 )
                 .then(
                     MineDelvingGoal::new()
