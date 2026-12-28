@@ -1,7 +1,7 @@
 use geometry::{Direction, Vector};
 use itertools::Itertools as _;
 
-use crate::{Error, GameAction, MoveAdjacentTo};
+use crate::{Error, GameAction, MenuCloser, MoveAdjacentTo};
 use game_state::{GameState, Item, ItemCategory, ItemId};
 
 use super::{
@@ -231,6 +231,11 @@ impl BotGoal for SwingWithAnimationCancel {
         // within range, the animation canceling of the tool usage
         // should be completed prior to triggering the interrupt to
         // hit the enemy.)
+
+        let cleanup = MenuCloser::new();
+        if !cleanup.is_completed(game_state) {
+            return Ok(cleanup.into());
+        }
 
         let player = &game_state.player;
         let using_tool = player.using_tool;

@@ -1,7 +1,7 @@
 use game_state::GameState;
 use geometry::Vector;
 
-use crate::{Error, GameAction, MoveAdjacentTo};
+use crate::{Error, GameAction, MenuCloser, MoveAdjacentTo};
 
 use super::bot_logic::{ActionCollector, BotGoal, BotGoalResult};
 
@@ -34,6 +34,11 @@ impl BotGoal for ActivateTile {
     ) -> Result<BotGoalResult, Error> {
         if self.is_activated {
             return Ok(BotGoalResult::Completed);
+        }
+
+        let cleanup = MenuCloser::new();
+        if !cleanup.is_completed(game_state) {
+            return Ok(cleanup.into());
         }
 
         let is_within_range = game_state.player.room_name == self.room
