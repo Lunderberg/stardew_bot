@@ -5,6 +5,7 @@ import contextlib
 import ctypes
 import dataclasses
 import enum
+import glob
 import os
 import pathlib
 import shlex
@@ -147,12 +148,13 @@ def with_mount(
     source = pathlib.Path(source)
     target = pathlib.Path(target)
 
-    is_dir = source.is_dir()
-    if is_dir:
-        target.mkdir(parents=True, exist_ok=True)
-    else:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.touch()
+    if not os.path.exists(target):
+        is_dir = source.is_dir()
+        if is_dir:
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.touch()
 
     do_mount(source, target, filesystem, flags, data)
 
@@ -303,6 +305,12 @@ def main(args):
         image_id = build_image(container_file)
         export_image_to_bundle(image_id, bundle_path)
 
+    def filter_glob(*patterns):
+        for pattern in patterns:
+            for path in glob.glob(pattern):
+                if os.path.exists(path):
+                    yield path
+
     run_container(
         bundle_path,
         command=stardew_path,
@@ -313,6 +321,10 @@ def main(args):
             "/sys",
             # Exposes the OpenGL driver
             "/dev/dri",
+            *filter_glob(
+                "/dev/nvidia*",
+                "/usr/lib/x86_64-linux-gnu/*nvidia*.so*",
+            ),
             # Exposes the X11 server socket, along with the
             # .Xauthority file required to authenticate into it.
             xauthority,
