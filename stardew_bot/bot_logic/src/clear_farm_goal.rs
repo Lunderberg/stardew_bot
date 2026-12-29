@@ -23,6 +23,9 @@ pub struct ClearFarmGoal {
     /// amount of wood.
     target_wood: Option<usize>,
 
+    /// If set, allow clearing
+    tiles_for_planting: Option<usize>,
+
     /// Clear trees types that are added by Stardew Valley Expanded.
     clear_expanded_trees: bool,
 
@@ -60,8 +63,9 @@ impl ClearFarmGoal {
         Self {
             stop_time: Timestamp::new(2600),
             priority_tiles: HashSet::new(),
-            clear_trees: ClearTreesMode::OnUpcomingPlots,
+            clear_trees: ClearTreesMode::None,
             target_wood: None,
+            tiles_for_planting: None,
             clear_expanded_trees: true,
             clear_stone: true,
             use_stamina: true,
@@ -123,6 +127,14 @@ impl ClearFarmGoal {
     pub fn target_wood(self, target_wood: usize) -> Self {
         Self {
             target_wood: Some(target_wood),
+            ..self
+        }
+    }
+
+    pub fn tiles_for_planting(self, tiles_for_planting: usize) -> Self {
+        Self {
+            clear_trees: ClearTreesMode::OnUpcomingPlots,
+            tiles_for_planting: Some(tiles_for_planting),
             ..self
         }
     }
@@ -348,18 +360,22 @@ impl BotGoal for ClearFarmGoal {
         self.fill_farm_plan(game_state)?;
         let plan = self.plan.as_ref().unwrap();
 
-        let num_regions = plan
-            .arable_regions
-            .iter()
-            .map(|region| region.plantable.len())
-            .scan(0usize, |cumsum, num_tiles| {
-                *cumsum += num_tiles;
-                Some(*cumsum)
+        let num_regions = self
+            .tiles_for_planting
+            .map(|tiles_for_planting| {
+                plan.arable_regions
+                    .iter()
+                    .map(|region| region.plantable.len())
+                    .scan(0usize, |cumsum, num_tiles| {
+                        *cumsum += num_tiles;
+                        Some(*cumsum)
+                    })
+                    .enumerate()
+                    .find(|(_, cumsum)| *cumsum > tiles_for_planting)
+                    .map(|(i, _)| i + 1)
+                    .unwrap_or_else(|| plan.arable_regions.len())
             })
-            .enumerate()
-            .find(|(_, cumsum)| *cumsum > 200)
-            .map(|(i, _)| i + 1)
-            .unwrap_or_else(|| plan.arable_regions.len());
+            .unwrap_or(0);
 
         let below_target_wood = self
             .target_wood

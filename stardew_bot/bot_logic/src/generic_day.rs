@@ -154,10 +154,19 @@ impl BotGoal for GenericDay {
                 ))
                 .then(HarvestCropsGoal::new())
                 .then(WaterCropsGoal::new())
-                .then(ClearFarmGoal::new().stop_time(2300).target_wood(400))
+                .then(
+                    ClearFarmGoal::new()
+                        .stop_time(2300)
+                        .target_wood(400)
+                        .tiles_for_planting(200),
+                )
                 .then(ExpandTreeFarm::new())
                 .then(StepCountForLuck::new())
-                .then(ClearFarmGoal::new())
+                .then(
+                    ClearFarmGoal::new()
+                        .target_wood(400)
+                        .tiles_for_planting(200),
+                )
                 .then(FishingGoal::new(FishingLocation::Ocean))
         } else if current_day == 5
             || (current_day > 5
