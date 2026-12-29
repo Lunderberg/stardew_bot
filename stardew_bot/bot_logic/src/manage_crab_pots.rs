@@ -115,6 +115,12 @@ impl BotGoal for ManageCrabPots {
             return Ok(BotGoalResult::Completed);
         }
 
+        let num_crab_pots = beach
+            .objects
+            .iter()
+            .filter(|obj| obj.kind.as_crab_pot().is_some())
+            .count();
+
         for id in [ItemId::CRAB_POT, ItemId::BAIT] {
             let goal = BuyFromMerchantGoal::new(
                 "Buy Fish",
@@ -122,7 +128,30 @@ impl BotGoal for ManageCrabPots {
             );
             if !goal.is_completed(game_state)? {
                 // Buy the supplies from Willy.
-                return Ok(goal.into());
+                return Ok(goal
+                    .cancel_if(move |game_state| {
+                        // It's possible that we have an inconsistent
+                        // game state, in which the crab pot has been
+                        // removed from the player's inventory, but
+                        // hasn't yet appeared on the beach.  In that
+                        // case, we may erroneously start moving
+                        // toward Willy's shop to buy another crab
+                        // pot.
+                        game_state
+                            .get_room("Beach")
+                            .map(|beach| {
+                                beach
+                                    .objects
+                                    .iter()
+                                    .filter(|obj| {
+                                        obj.kind.as_crab_pot().is_some()
+                                    })
+                                    .count()
+                            })
+                            .unwrap_or(0)
+                            != num_crab_pots
+                    })
+                    .into());
             }
         }
 
