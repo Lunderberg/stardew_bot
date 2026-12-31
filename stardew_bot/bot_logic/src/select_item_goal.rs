@@ -153,6 +153,15 @@ impl BotGoal for SelectItemGoal {
             return Ok(BotGoalResult::InProgress);
         }
 
+        let current_slot = if self.item.is_none() {
+            // We want to have an empty slot selected, but the entire
+            // hotbar is full.  We'll need to grab an item out of the
+            // hotbar and place it somewhere else in the inventory.
+            (game_state.globals.game_tick as usize) % 12
+        } else {
+            current_slot
+        };
+
         let Some(pause) = game_state.pause_menu() else {
             actions.do_action(GameAction::ExitMenu);
             return Ok(BotGoalResult::InProgress);
