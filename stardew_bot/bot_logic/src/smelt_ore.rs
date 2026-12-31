@@ -4,12 +4,16 @@ use game_state::{GameState, ItemId, ItemOrItemRef as _, ItemSet};
 use geometry::Vector;
 
 use crate::{
-    ActivateTile, Error, GameStateExt as _, InventoryGoal, UseItemOnTile,
+    ActivateTile, Error, GameStateExt as _, InventoryGoal, ItemLookupExt as _,
+    UseItemOnTile,
     bot_logic::{ActionCollector, BotGoal, BotGoalResult},
 };
 
 pub struct SmeltOre {
     reserved_items: HashMap<ItemId, usize>,
+    move_ore_from_farm: bool,
+    allow_crafting_furnaces: bool,
+    leave_ore_at_mines: bool,
 }
 
 pub(crate) const OFFSETS_ELEVATOR_TO_FURNACE: [Vector<isize>; 20] = [
@@ -38,6 +42,7 @@ pub(crate) const OFFSETS_ELEVATOR_TO_FURNACE: [Vector<isize>; 20] = [
     Vector::new(6, 4),
 ];
 
+#[derive(Debug)]
 pub struct SmeltingPlan {
     new_furnaces: usize,
     copper_bars: usize,
@@ -54,6 +59,33 @@ impl SmeltOre {
     pub fn new() -> Self {
         Self {
             reserved_items: Default::default(),
+            move_ore_from_farm: false,
+            allow_crafting_furnaces: true,
+            leave_ore_at_mines: false,
+        }
+    }
+
+    pub fn move_ore_from_farm(self, move_ore_from_farm: bool) -> Self {
+        Self {
+            move_ore_from_farm,
+            ..self
+        }
+    }
+
+    pub fn allow_crafting_furnaces(
+        self,
+        allow_crafting_furnaces: bool,
+    ) -> Self {
+        Self {
+            allow_crafting_furnaces,
+            ..self
+        }
+    }
+
+    pub fn leave_ore_at_mines(self, leave_ore_at_mines: bool) -> Self {
+        Self {
+            leave_ore_at_mines,
+            ..self
         }
     }
 
@@ -78,7 +110,23 @@ impl SmeltOre {
             || plan.iron_bars > 0
             || plan.gold_bars > 0
             || plan.iridium_bars > 0;
-        Ok(!can_smelt)
+
+        let can_dropoff = self.leave_ore_at_mines
+            && game_state.player.room_name == "Mine"
+            && game_state.player.inventory.iter_items().any(|item| {
+                [
+                    ItemId::COPPER_ORE,
+                    ItemId::IRON_ORE,
+                    ItemId::GOLD_ORE,
+                    ItemId::IRIDIUM_ORE,
+                    ItemId::QUARTZ,
+                    ItemId::FIRE_QUARTZ,
+                ]
+                .contains(&item.id)
+            });
+
+        let can_do_something = can_smelt || can_dropoff;
+        Ok(!can_do_something)
     }
 
     pub fn smelting_plan(
@@ -87,9 +135,17 @@ impl SmeltOre {
     ) -> Result<SmeltingPlan, Error> {
         let mines = game_state.get_room("Mine")?;
 
-        let mut available = InventoryGoal::current()
-            .room("Mine")
-            .total_stored_and_carried(game_state)?;
+        let mut available = game_state
+            .player
+            .inventory
+            .iter_items()
+            .chain(game_state.iter_stored_items("Mine")?)
+            .chain(
+                game_state
+                    .iter_stored_items("Farm")?
+                    .filter(|_| self.move_ore_from_farm),
+            )
+            .item_counts();
 
         self.reserved_items.iter().for_each(|(id, count)| {
             if let Some(current) = available.get_mut(&id) {
@@ -97,20 +153,17 @@ impl SmeltOre {
             }
         });
 
-        let get_available = |item: &ItemId| -> usize {
-            available.get(item).cloned().unwrap_or(0)
-        };
-        let mut copper_ore = get_available(&ItemId::COPPER_ORE);
-        let mut copper_bars = get_available(&ItemId::COPPER_BAR);
-        let mut iron_ore = get_available(&ItemId::IRON_ORE);
-        let mut iron_bars = get_available(&ItemId::IRON_BAR);
-        let mut gold_ore = get_available(&ItemId::GOLD_ORE);
-        let mut iridium_ore = get_available(&ItemId::IRIDIUM_ORE);
-        let mut stone = get_available(&ItemId::STONE);
-        let mut coal = get_available(&ItemId::COAL);
-        let mut quartz = get_available(&ItemId::QUARTZ);
-        let mut fire_quartz = get_available(&ItemId::FIRE_QUARTZ);
-        let mut furnace_items = get_available(&ItemId::FURNACE);
+        let mut copper_ore = available.item_count(&ItemId::COPPER_ORE);
+        let mut copper_bars = available.item_count(&ItemId::COPPER_BAR);
+        let mut iron_ore = available.item_count(&ItemId::IRON_ORE);
+        let mut iron_bars = available.item_count(&ItemId::IRON_BAR);
+        let mut gold_ore = available.item_count(&ItemId::GOLD_ORE);
+        let mut iridium_ore = available.item_count(&ItemId::IRIDIUM_ORE);
+        let mut stone = available.item_count(&ItemId::STONE);
+        let mut coal = available.item_count(&ItemId::COAL);
+        let mut quartz = available.item_count(&ItemId::QUARTZ);
+        let mut fire_quartz = available.item_count(&ItemId::FIRE_QUARTZ);
+        let mut furnace_items = available.item_count(&ItemId::FURNACE);
 
         let mut required_refined_quartz = {
             let num_required = game_state
@@ -125,7 +178,7 @@ impl SmeltOre {
                 .map(|item| item.count)
                 .sum::<usize>();
 
-            let num_at_mines = get_available(&ItemId::REFINED_QUARTZ);
+            let num_at_mines = available.item_count(&ItemId::REFINED_QUARTZ);
 
             num_required.saturating_sub(num_at_farm + num_at_mines)
         };
@@ -220,7 +273,7 @@ impl SmeltOre {
                 limiting_factor([iron_ore / 5, coal, num_available_furnaces]);
             let new_copper_bars =
                 limiting_factor([copper_ore / 5, coal, num_available_furnaces]);
-            let new_furnaces = {
+            let new_furnaces = if self.allow_crafting_furnaces {
                 let for_gold = limiting_factor([
                     copper_ore / 20,
                     stone / 25,
@@ -242,6 +295,8 @@ impl SmeltOre {
                     num_furnace_spaces,
                 ]);
                 [for_gold, for_iron, for_copper].into_iter().max().unwrap()
+            } else {
+                0
             };
 
             if new_iridium_bars > 0 {
@@ -281,6 +336,57 @@ impl SmeltOre {
 
         Ok(plan)
     }
+
+    fn pick_up_from_farm(
+        &self,
+        game_state: &GameState,
+    ) -> Result<Option<InventoryGoal>, Error> {
+        if !self.move_ore_from_farm {
+            return Ok(None);
+        }
+
+        const ORE_PER_COAL: [(ItemId, usize); 6] = [
+            (ItemId::COPPER_ORE, 5),
+            (ItemId::IRON_ORE, 5),
+            (ItemId::GOLD_ORE, 5),
+            (ItemId::IRIDIUM_ORE, 5),
+            (ItemId::QUARTZ, 1),
+            (ItemId::FIRE_QUARTZ, 1),
+        ];
+
+        let carried = game_state.player.inventory.iter_items().item_counts();
+        let mines = game_state.iter_stored_items("Mine")?.item_counts();
+        let farm = game_state.iter_stored_items("Farm")?.item_counts();
+
+        let ore_and_coal = ORE_PER_COAL.map(|(id, count)| {
+            let a = mines.item_count(&id);
+            let b = carried.item_count(&id);
+            let c = farm.item_count(&id);
+
+            let num_smelting = (a + b + c) / count;
+            let to_carry = (num_smelting > (a + b) / count)
+                .then(|| id.with_count(num_smelting * count - a));
+            let coal = num_smelting;
+            (to_carry, coal)
+        });
+
+        let total_coal =
+            ore_and_coal.iter().map(|(_, coal)| coal).sum::<usize>();
+
+        let coal_to_carry = total_coal.saturating_sub(
+            carried.item_count(&ItemId::COAL) + mines.item_count(&ItemId::COAL),
+        );
+
+        let goal = InventoryGoal::current()
+            .with(ore_and_coal.into_iter().filter_map(|(opt_ore, _)| opt_ore))
+            .with(ItemId::COAL.with_count(coal_to_carry));
+
+        if goal.is_completed(game_state)? {
+            return Ok(None);
+        }
+
+        Ok(Some(goal))
+    }
 }
 
 impl BotGoal for SmeltOre {
@@ -306,8 +412,31 @@ impl BotGoal for SmeltOre {
         .into_iter()
         .find_map(|(count, ore)| (count > 0).then(|| ore));
         let Some(next_smelt) = opt_next_smelt else {
+            if self.leave_ore_at_mines && game_state.player.room_name == "Mine"
+            {
+                // We've finished this round of smelting, and should
+                // leave the ore behind for next time.
+                let dropoff =
+                    InventoryGoal::current().room("Mine").with_exactly([
+                        ItemId::COPPER_ORE.with_count(0),
+                        ItemId::IRON_ORE.with_count(0),
+                        ItemId::GOLD_ORE.with_count(0),
+                        ItemId::IRIDIUM_ORE.with_count(0),
+                        ItemId::QUARTZ.with_count(0),
+                        ItemId::FIRE_QUARTZ.with_count(0),
+                        ItemId::COAL.with_count(0),
+                    ]);
+                if !dropoff.is_completed(&game_state)? {
+                    return Ok(dropoff.into());
+                }
+            }
+
             return Ok(BotGoalResult::Completed);
         };
+
+        if let Some(pickup) = self.pick_up_from_farm(game_state)? {
+            return Ok(pickup.into());
+        }
 
         let prepare = InventoryGoal::current()
             .room("Mine")

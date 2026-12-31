@@ -1,6 +1,6 @@
 use crate::{
     EggFestival, Error, GiveGiftGoal, GoToRoomGoal, ManageCrabPots,
-    PickUpUpgradedTool, SecondDay, SellForCashGoal, StepCountForLuck,
+    PickUpUpgradedTool, SecondDay, SellForCashGoal, SmeltOre, StepCountForLuck,
     TurnInBundlesGoal, UpgradeBackpackGoal, UpgradeFishingRodGoal,
     UpgradeToolGoal,
 };
@@ -76,6 +76,8 @@ impl BotGoal for GenericDay {
         };
 
         let need_early_battery = game_state.need_early_battery();
+
+        let current_pickaxe = game_state.current_pickaxe()?;
 
         let at_farm = game_state.player.room_name == "Farm"
             || game_state.player.room_name == "FarmHouse";
@@ -394,8 +396,8 @@ impl BotGoal for GenericDay {
                 .then(WaterCropsGoal::new())
                 .then(ExpandTreeFarm::new())
                 .then(FishingGoal::new(FishingLocation::Lake))
-        } else if [8, 10, 12].contains(&current_day)
-            && let Some(pickaxe) = game_state.current_pickaxe()?
+        } else if (8..13).contains(&current_day)
+            && let Some(pickaxe) = current_pickaxe
         {
             // TODO: For days 10/12, will need to pick up the pickaxe
             // before mining.
@@ -432,6 +434,18 @@ impl BotGoal for GenericDay {
                 .then(WaterCropsGoal::new())
                 .then_if(ExpandTreeFarm::new(), current_day % 2 == 0)
                 .then(FishingGoal::new(FishingLocation::Lake))
+        } else if current_pickaxe.is_none() {
+            stack
+                .then(
+                    SmeltOre::new()
+                        .move_ore_from_farm(true)
+                        .allow_crafting_furnaces(false)
+                        .leave_ore_at_mines(true),
+                )
+                .then(HarvestCropsGoal::new())
+                .then(plant_crops)
+                .then(WaterCropsGoal::new())
+                .then(ClearFarmGoal::new().tiles_for_planting(400))
         } else {
             stack
                 .then(HarvestCropsGoal::new())
