@@ -743,10 +743,10 @@ impl MineSingleLevel {
                     if (0..40).contains(&self.mineshaft_level) => {}
                 Some(MiningRegion::Iron)
                     if (40..80).contains(&self.mineshaft_level)
-                        && deepest_level >= 40 => {}
+                        || deepest_level < 40 => {}
                 Some(MiningRegion::Gold)
                     if (80..120).contains(&self.mineshaft_level)
-                        && deepest_level >= 80 => {}
+                        || deepest_level < 80 => {}
                 None if GeodeFarmingGoal::iter_geodes(game_state)?
                     .any(|(depth, _)| depth > elevator_level) => {}
                 _ => {
