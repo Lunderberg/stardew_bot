@@ -431,7 +431,7 @@ impl PlantCropsGoal {
                 .seeds
                 .iter()
                 .map(|seed| (&seed.id, seed.count))
-                .chain(farm.iter_planted_seeds().map(|id| (id, 1)))
+                .chain(farm.iter_planted_seeds().map(|crop| (&crop.seed, 1)))
                 .map(|(id, count)| {
                     game_state.statics.get_crop(id).map(|crop| {
                         if crop.days_to_grow <= days_to_grow {

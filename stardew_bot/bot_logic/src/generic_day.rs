@@ -4,7 +4,7 @@ use crate::{
     TurnInBundlesGoal, UpgradeBackpackGoal, UpgradeFishingRodGoal,
     UpgradeToolGoal,
 };
-use game_state::{GameState, ItemCategory, ItemId, Quality};
+use game_state::{CropPhase, GameState, ItemCategory, ItemId, Quality};
 
 use super::{
     BuyFromMerchantGoal, CheckAllMail, ClearFarmGoal, CollectNearbyItems,
@@ -94,10 +94,11 @@ impl BotGoal for GenericDay {
 
         let main_crop_planted = farm
             .iter_planted_seeds()
-            .filter(|seed| {
-                seed == &&ItemId::PARSNIP_SEEDS
-                    || seed == &&ItemId::KALE_SEEDS
-                    || seed == &&ItemId::STRAWBERRY_SEEDS
+            .filter(|crop| !matches!(crop.phase, CropPhase::Seed))
+            .filter(|crop| {
+                crop.seed == ItemId::PARSNIP_SEEDS
+                    || crop.seed == ItemId::KALE_SEEDS
+                    || crop.seed == ItemId::STRAWBERRY_SEEDS
             })
             .count()
             >= plant_crops.num_seeds() * 9 / 10;

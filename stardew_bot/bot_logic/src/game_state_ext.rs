@@ -4,7 +4,7 @@ use geometry::Vector;
 use itertools::Itertools as _;
 
 use game_state::{
-    GameState, Item, ItemCategory, ItemId, ItemOrItemRef, ItemSet as _,
+    Crop, GameState, Item, ItemCategory, ItemId, ItemOrItemRef, ItemSet as _,
     Location, ObjectKind, Quality, ResourceClumpKind, ShopMenu, StaticState,
 };
 
@@ -324,7 +324,7 @@ pub trait LocationExt {
     fn generate_tile_lookup(&self) -> HashMap<Vector<isize>, &ObjectKind>;
 
     #[allow(dead_code)]
-    fn iter_planted_seeds(&self) -> impl Iterator<Item = &ItemId>;
+    fn iter_planted_seeds(&self) -> impl Iterator<Item = &Crop>;
 
     fn iter_stored_items(&self) -> impl Iterator<Item = &Item>;
 
@@ -360,12 +360,11 @@ impl LocationExt for Location {
             .collect()
     }
 
-    fn iter_planted_seeds(&self) -> impl Iterator<Item = &ItemId> {
+    fn iter_planted_seeds(&self) -> impl Iterator<Item = &Crop> {
         self.objects
             .iter()
             .filter_map(|obj| obj.kind.as_hoe_dirt())
             .filter_map(|hoe_dirt| hoe_dirt.crop.as_ref())
-            .map(|crop| &crop.seed)
     }
 
     fn iter_stored_items(&self) -> impl Iterator<Item = &Item> {
