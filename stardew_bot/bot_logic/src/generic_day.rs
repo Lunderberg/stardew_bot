@@ -423,7 +423,9 @@ impl BotGoal for GenericDay {
                 .then(mine_delving)
                 .then(
                     GeodeCrackingGoal::new()
-                        .target_money(tool_upgrade.gp_cost() + vault_cash)
+                        .target_money(
+                            tool_upgrade.gp_cost() + vault_cash + 1000,
+                        )
                         .sell_minerals(true),
                 )
                 .then(tool_upgrade)
