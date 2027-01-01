@@ -459,7 +459,9 @@ impl BotGoal for GenericDay {
                 .then(MineDelvingGoal::new())
         };
 
-        let stack = stack
+        let should_forage = current_day % 7 == 6;
+
+        Ok(stack
             .then_if(
                 // Sell items in order to have enough cash for strawberry
                 // seeds at the egg festival.
@@ -474,22 +476,20 @@ impl BotGoal for GenericDay {
                     && game_state
                         .iter_missing_items()?
                         .any(|(id, _)| id == &ItemId::EEL),
-            );
-
-        let stack = if current_day % 7 == 6 {
-            stack
-                .then(
-                    InventoryGoal::empty()
-                        .with(ItemId::HOE)
-                        .stamina_recovery_slots(2),
-                )
-                .then(ForagingGoal::new().location("Forest"))
-                .then(ForagingGoal::new())
-        } else {
-            stack
-        };
-
-        Ok(stack
+            )
+            .then_if(
+                InventoryGoal::empty()
+                    .with(ItemId::HOE)
+                    .stamina_recovery_slots(2),
+                should_forage,
+            )
+            .then_if(ForagingGoal::new().location("Forest"), should_forage)
+            .then_if(ForagingGoal::new(), should_forage)
+            .then_if(
+                MineDelvingGoal::new(),
+                current_pickaxe.is_some() && current_day >= 5,
+            )
+            .then_if(FishingGoal::new(FishingLocation::Lake), current_day >= 6)
             .then(ClearFarmGoal::new())
             .with_interrupt(KeyEventInterrupt::new())
             .with_interrupt(OpportunisticForaging::new(5.0))
