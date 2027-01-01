@@ -6,7 +6,7 @@ use geometry::Vector;
 use crate::{
     ActivateTile, Error, GameStateExt as _, InventoryGoal, ItemLookupExt as _,
     UseItemOnTile,
-    bot_logic::{ActionCollector, BotGoal, BotGoalResult},
+    bot_logic::{ActionCollector, BotGoal, BotGoalResult, LogicStackItem},
 };
 
 pub struct SmeltOre {
@@ -111,8 +111,16 @@ impl SmeltOre {
             || plan.gold_bars > 0
             || plan.iridium_bars > 0;
 
-        let can_dropoff = self.leave_ore_at_mines
-            && game_state.player.room_name == "Mine"
+        let can_pickup = game_state.player.room_name == "Mine"
+            && game_state.get_room("Mine")?.objects.iter().any(|obj| {
+                obj.kind
+                    .as_furnace()
+                    .map(|furnace| furnace.ready_to_harvest)
+                    .unwrap_or(false)
+            });
+
+        let can_dropoff = game_state.player.room_name == "Mine"
+            && self.leave_ore_at_mines
             && game_state.player.inventory.iter_items().any(|item| {
                 [
                     ItemId::COPPER_ORE,
@@ -125,7 +133,7 @@ impl SmeltOre {
                 .contains(&item.id)
             });
 
-        let can_do_something = can_smelt || can_dropoff;
+        let can_do_something = can_smelt || can_pickup || can_dropoff;
         Ok(!can_do_something)
     }
 
@@ -387,6 +395,30 @@ impl SmeltOre {
 
         Ok(Some(goal))
     }
+
+    fn after_smelting(
+        &self,
+        game_state: &GameState,
+    ) -> Result<Option<LogicStackItem>, Error> {
+        if self.leave_ore_at_mines && game_state.player.room_name == "Mine" {
+            // We've finished this round of smelting, and should
+            // leave the ore behind for next time.
+            let dropoff = InventoryGoal::current().room("Mine").with_exactly([
+                ItemId::COPPER_ORE.with_count(0),
+                ItemId::IRON_ORE.with_count(0),
+                ItemId::GOLD_ORE.with_count(0),
+                ItemId::IRIDIUM_ORE.with_count(0),
+                ItemId::QUARTZ.with_count(0),
+                ItemId::FIRE_QUARTZ.with_count(0),
+                ItemId::COAL.with_count(0),
+            ]);
+            if !dropoff.is_completed(&game_state)? {
+                return Ok(Some(dropoff.into()));
+            }
+        }
+
+        Ok(None)
+    }
 }
 
 impl BotGoal for SmeltOre {
@@ -399,6 +431,7 @@ impl BotGoal for SmeltOre {
         game_state: &GameState,
         _actions: &mut ActionCollector,
     ) -> Result<BotGoalResult, Error> {
+        let loc = game_state.get_room("Mine")?;
         let plan = self.smelting_plan(game_state)?;
 
         let opt_next_smelt: Option<ItemId> = [
@@ -411,24 +444,18 @@ impl BotGoal for SmeltOre {
         ]
         .into_iter()
         .find_map(|(count, ore)| (count > 0).then(|| ore));
-        let Some(next_smelt) = opt_next_smelt else {
-            if self.leave_ore_at_mines && game_state.player.room_name == "Mine"
-            {
-                // We've finished this round of smelting, and should
-                // leave the ore behind for next time.
-                let dropoff =
-                    InventoryGoal::current().room("Mine").with_exactly([
-                        ItemId::COPPER_ORE.with_count(0),
-                        ItemId::IRON_ORE.with_count(0),
-                        ItemId::GOLD_ORE.with_count(0),
-                        ItemId::IRIDIUM_ORE.with_count(0),
-                        ItemId::QUARTZ.with_count(0),
-                        ItemId::FIRE_QUARTZ.with_count(0),
-                        ItemId::COAL.with_count(0),
-                    ]);
-                if !dropoff.is_completed(&game_state)? {
-                    return Ok(dropoff.into());
-                }
+
+        if opt_next_smelt.is_none()
+            && (game_state.player.room_name != "Mine"
+                || !loc.objects.iter().any(|obj| {
+                    obj.kind
+                        .as_furnace()
+                        .map(|furnace| furnace.ready_to_harvest)
+                        .unwrap_or(false)
+                }))
+        {
+            if let Some(after_smelt) = self.after_smelting(game_state)? {
+                return Ok(after_smelt.into());
             }
 
             return Ok(BotGoalResult::Completed);
@@ -461,15 +488,15 @@ impl BotGoal for SmeltOre {
             return Ok(prepare.into());
         }
 
-        let loc = game_state.get_room("Mine")?;
-
         for obj in &loc.objects {
             let Some(furnace) = obj.kind.as_furnace() else {
                 continue;
             };
             if furnace.ready_to_harvest {
                 return Ok(ActivateTile::new(loc.name.clone(), obj.tile).into());
-            } else if furnace.held_item.is_none() {
+            } else if furnace.held_item.is_none()
+                && let Some(next_smelt) = opt_next_smelt
+            {
                 return Ok(UseItemOnTile::new(
                     next_smelt,
                     loc.name.clone(),
