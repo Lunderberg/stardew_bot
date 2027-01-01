@@ -127,14 +127,19 @@ impl FishingLocation {
         }
     }
 
-    fn preferred_fish(&self) -> Option<ItemId> {
+    fn preferred_fish(&self, time_of_day: Timestamp) -> Option<ItemId> {
         match self {
             FishingLocation::Catfish | FishingLocation::River => {
                 Some(ItemId::CATFISH)
             }
-            FishingLocation::Ocean
-            | FishingLocation::OceanByWilly
-            | FishingLocation::Lake => None,
+            FishingLocation::Lake => {
+                Some(if time_of_day < Timestamp::new(1900) {
+                    ItemId::LARGEMOUTH_BASS
+                } else {
+                    ItemId::BULLHEAD
+                })
+            }
+            FishingLocation::Ocean | FishingLocation::OceanByWilly => None,
         }
     }
 }
@@ -299,12 +304,14 @@ impl BotGoal for FishingGoal {
         // aren't needed for targeted bait into the later inventory
         // slots.
         let loc = self.loc;
+        let in_game_time = game_state.globals.in_game_time;
+
         let organization = OrganizeInventoryGoal::new(move |item| {
             use super::SortedInventoryLocation as Loc;
             if item.as_fishing_rod().is_some() {
                 Loc::HotBarLeft
             } else if loc
-                .preferred_fish()
+                .preferred_fish(in_game_time)
                 .map(|preferred| preferred.item_id == item.id.item_id)
                 .unwrap_or(false)
             {
@@ -324,28 +331,30 @@ impl BotGoal for FishingGoal {
             return Ok(organization.into());
         }
 
-        let in_game_time = game_state.globals.in_game_time;
         let fishing_rod = current_pole
             .as_fishing_rod()
             .expect("Guarded by earlier as_fishing_rod.is_some() check");
 
         // Load bait into fishing pole, if bait is available and the
         // fishing pole can use bait.
+        let has_bait = |bait: &ItemId| -> bool {
+            player.inventory.contains(bait)
+                || fishing_rod
+                    .bait
+                    .as_ref()
+                    .map(|current_bait| &current_bait.id == bait)
+                    .unwrap_or(false)
+        };
         let goal = LoadUpFishingRod::new().bait(
             self.loc
-                .preferred_fish()
+                .preferred_fish(in_game_time)
                 .filter(|_| opt_bait_maker.is_some() || plan_for_bait_maker)
                 .map(|preferred_fish| {
                     ItemId::TARGETED_BAIT.with_subtype(preferred_fish)
                 })
+                .filter(|preferred_bait| has_bait(preferred_bait))
                 .unwrap_or_else(|| {
-                    if player.inventory.contains(&ItemId::DELUXE_BAIT)
-                        || fishing_rod
-                            .bait
-                            .as_ref()
-                            .map(|bait| bait.id == ItemId::DELUXE_BAIT)
-                            .unwrap_or(false)
-                    {
+                    if has_bait(&ItemId::DELUXE_BAIT) {
                         ItemId::DELUXE_BAIT
                     } else {
                         ItemId::BAIT
@@ -453,7 +462,7 @@ impl BotGoal for FishingGoal {
         }
 
         if let Some((loc, obj)) = opt_bait_maker
-            && let Some(preferred_fish) = self.loc.preferred_fish()
+            && let Some(preferred_fish) = self.loc.preferred_fish(in_game_time)
         {
             let num_preferred_bait = fishing_rod
                 .bait

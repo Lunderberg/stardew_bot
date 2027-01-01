@@ -211,8 +211,10 @@ impl ItemId {
     pub const DRESSED_SPINNER: Self = Self::new_const("(O)687");
     pub const SONAR_BOBBER: Self = Self::new_const("(O)SonarBobber");
 
+    pub const LARGEMOUTH_BASS: Self = Self::new_const("(O)136");
     pub const CATFISH: Self = Self::new_const("(O)143");
     pub const EEL: Self = Self::new_const("(O)148");
+    pub const BULLHEAD: Self = Self::new_const("(O)700");
 
     pub const CRAB_POT: Self = Self::new_const("(O)710");
 
