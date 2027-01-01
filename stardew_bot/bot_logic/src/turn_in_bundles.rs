@@ -200,7 +200,11 @@ impl TurnInBundlesGoal {
                     Either::Right(iter)
                 }
             })
-            .take(num_inventory_slots.saturating_sub(1));
+            .scan(0usize, move |slots_used, (bundle, opt_item)| {
+                *slots_used += opt_item.is_some() as usize;
+                let max_slots = num_inventory_slots.saturating_sub(1);
+                (*slots_used <= max_slots).then(|| (bundle, opt_item))
+            });
 
         Ok(iter)
     }
