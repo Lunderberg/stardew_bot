@@ -63,7 +63,11 @@ struct MineLevelPlan {
 #[derive(Debug, Clone, Copy)]
 enum PlannedStep {
     Tile(Vector<isize>),
-    Enemy(Vector<f32>),
+    Enemy {
+        pos: Vector<f32>,
+        is_waiting_rock_crab: bool,
+        is_invisible_duggy: bool,
+    },
 }
 
 #[allow(unused)]
@@ -667,7 +671,7 @@ impl PlannedStep {
     fn tile(&self) -> Vector<isize> {
         match self {
             PlannedStep::Tile(tile) => *tile,
-            PlannedStep::Enemy(pos) => pos.map(|i| i.round() as isize),
+            PlannedStep::Enemy { pos, .. } => pos.map(|i| i.round() as isize),
         }
     }
 }
@@ -1010,7 +1014,10 @@ impl MineSingleLevel {
                 }
             };
 
-            Some((obj.tile, (dist * self.mining_dist, None)))
+            Some((
+                obj.tile,
+                (dist * self.mining_dist, PlannedStep::Tile(obj.tile)),
+            ))
         });
 
         // If we're on a normal floor and an enemy has an item that
@@ -1074,17 +1081,22 @@ impl MineSingleLevel {
             };
             Some((
                 character.tile(),
-                (dist * self.mining_dist, Some(character.center_pos())),
+                (
+                    dist * self.mining_dist,
+                    PlannedStep::Enemy {
+                        pos: character.center_pos(),
+                        is_waiting_rock_crab: character.is_waiting_rock_crab,
+                        is_invisible_duggy: character.is_invisible_duggy,
+                    },
+                ),
             ))
         });
 
-        let mut desirable_rocks: HashMap<
-            Vector<isize>,
-            (u64, Option<Vector<f32>>),
-        > = std::iter::empty()
-            .chain(iter_tiles)
-            .chain(iter_monsters)
-            .collect();
+        let mut desirable_rocks: HashMap<Vector<isize>, (u64, PlannedStep)> =
+            std::iter::empty()
+                .chain(iter_tiles)
+                .chain(iter_monsters)
+                .collect();
 
         let player_tile = game_state.player.tile();
         let pathfinding = self.pathfinding(game_state)?;
@@ -1156,14 +1168,10 @@ impl MineSingleLevel {
                 .map(|(tile, _, _)| tile);
 
             let next_step = if let Some(next_tile) = opt_next_tile {
-                let (_, opt_monster_pos) = desirable_rocks
+                desirable_rocks
                     .remove(&next_tile)
-                    .expect("`opt_next_tile` selected from `desirable_rocks`");
-                if let Some(pos) = opt_monster_pos {
-                    PlannedStep::Enemy(pos)
-                } else {
-                    PlannedStep::Tile(next_tile)
-                }
+                    .expect("`opt_next_tile` selected from `desirable_rocks`")
+                    .1
             } else {
                 break;
             };
@@ -1323,7 +1331,7 @@ impl MineSingleLevel {
                                 other => other.is_forage(),
                             }
                     }),
-                    PlannedStep::Enemy(pos) => {
+                    PlannedStep::Enemy { pos, .. } => {
                         let opt_closest = loc
                             .characters
                             .iter()
@@ -1362,7 +1370,7 @@ impl MineSingleLevel {
                 let num_expected = plan
                     .steps
                     .iter()
-                    .filter(|step| matches!(step, PlannedStep::Enemy(_)))
+                    .filter(|step| matches!(step, PlannedStep::Enemy { .. }))
                     .count();
                 self.is_infested(loc) && num_monsters != num_expected
             })
@@ -1497,26 +1505,67 @@ impl BotGoal for MineSingleLevel {
         );
         let pause_pickup = PauseForItemPickup::new();
 
-        if player_tile.chessboard_dist(target_tile) > 1 {
+        if target_tile == next_step.tile()
+            && matches!(
+                next_step,
+                PlannedStep::Enemy {
+                    is_invisible_duggy: true,
+                    ..
+                }
+            )
+        {
+            // We need an item dropped by the duggy, and it is
+            // currently underground.  Stand on the tile in order to
+            // get it to come up.  (Standing next to the tile would be
+            // safer, but if the duggy is at the edge of the dirt
+            // region, standing next to the duggy's tile may place the
+            // bot on stone instead of sand.)
+            Ok(MovementGoal::new(
+                game_state.player.room_name.clone(),
+                target_tile.into(),
+            )
+            .cancel_if(cancellation)
+            .with_interrupt(CollectNearbyItems::new())
+            .into())
+        } else if player_tile.chessboard_dist(target_tile) > 1 {
+            // Some other movement is necessary in order to get close
+            // enough to the planned tile to use a tool.
             Ok(MoveAdjacentTo::new(
                 game_state.player.room_name.clone(),
                 target_tile.into(),
             )
             .require_clear_diagonals(
                 target_tile == next_step.tile()
-                    && matches!(next_step, PlannedStep::Enemy(_)),
+                    && matches!(next_step, PlannedStep::Enemy { .. }),
             )
             .cancel_if(cancellation)
             .with_interrupt(CollectNearbyItems::new())
             .into())
         } else if let Some(tool) = opt_tool {
-            let room_name = game_state.player.room_name.clone();
             let goal = UseItemOnTile::new(
                 tool.clone(),
-                room_name.clone(),
+                game_state.player.room_name.clone(),
                 target_tile,
             );
             Ok(goal.cancel_if(cancellation).into())
+        } else if target_tile == next_step.tile()
+            && matches!(
+                next_step,
+                PlannedStep::Enemy {
+                    is_waiting_rock_crab: true,
+                    ..
+                }
+            )
+            && let Some(pickaxe) = game_state.current_pickaxe()?
+        {
+            // We need an item dropped by the rock crab, but it is
+            // currently hiding.  Use the pickaxe to wake it up.
+            Ok(UseItemOnTile::new(
+                pickaxe.clone(),
+                game_state.player.room_name.clone(),
+                target_tile,
+            )
+            .into())
         } else if would_leave_floor && !pause_pickup.is_completed(game_state)? {
             Ok(pause_pickup.into())
         } else if matches!(
