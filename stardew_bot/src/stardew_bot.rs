@@ -223,6 +223,12 @@ impl StardewBot {
             } => {
                 x11_handler.move_and_resize_window(650, 530, 1700, 1000)?;
             }
+            Vector {
+                right: 3840,
+                down: 1080,
+            } => {
+                x11_handler.move_and_resize_window(1920, 32, 1920, 1048)?;
+            }
             _ => {
                 x11_handler.move_and_resize_window(30, 68, 1100, 700)?;
             }
