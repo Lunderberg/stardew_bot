@@ -81,6 +81,19 @@ struct SmeltingState {
     new_furnaces: isize,
 }
 
+impl SmeltingPlan {
+    /// The total number of furnaces that should be loaded up and
+    /// started.
+    pub fn total_to_start(&self) -> usize {
+        self.copper_bars
+            + self.iron_bars
+            + self.gold_bars
+            + self.iridium_bars
+            + self.quartz
+            + self.fire_quartz
+    }
+}
+
 impl SmeltOre {
     pub fn new() -> Self {
         Self {

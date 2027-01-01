@@ -8,7 +8,7 @@ use crate::{
     FishInBubbles, ForagingGoal, GameAction, GameStateExt as _, InventoryGoal,
     ItemLookupExt as _, LoadUpFishingRod, MaintainStaminaGoal, MenuCloser,
     PickUpMachine, RepairBeachBridgeGoal, SelectItemGoal, SellToMerchantGoal,
-    StepCountForLuck, UseItem, UseItemOnTile, WaitUntilTimeOfDay,
+    SmeltOre, StepCountForLuck, UseItem, UseItemOnTile, WaitUntilTimeOfDay,
 };
 use game_state::{
     GameState, Inventory, Item, ItemCategory, ItemId, ItemSet as _, Key,
@@ -77,6 +77,40 @@ impl FishingGoal {
 
     pub fn is_completed(&self, game_state: &GameState) -> bool {
         game_state.globals.in_game_time >= self.stop_time
+    }
+
+    fn pickup_bait_maker(
+        &self,
+        game_state: &GameState,
+    ) -> Result<Option<PickUpMachine>, Error> {
+        let opt_bait_maker = game_state
+            .locations
+            .iter()
+            .filter(|loc| {
+                self.loc
+                    .possible_rooms()
+                    .any(|possible| possible == loc.name)
+            })
+            .flat_map(|loc| loc.objects.iter().map(move |obj| (loc, obj)))
+            .find(|(_, obj)| obj.kind.as_bait_maker().is_some());
+
+        let Some((bait_maker_loc, bait_maker)) = &opt_bait_maker else {
+            return Ok(None);
+        };
+
+        if bait_maker_loc.name == game_state.player.room_name
+            && bait_maker.tile.chessboard_dist(game_state.player.tile()) <= 1
+        {
+            let pickup = PickUpMachine::new(
+                bait_maker_loc.name.clone(),
+                bait_maker.tile,
+            );
+            if !pickup.is_completed(game_state)? {
+                return Ok(Some(pickup));
+            }
+        }
+
+        Ok(None)
     }
 }
 
@@ -201,20 +235,10 @@ impl BotGoal for FishingGoal {
             .find(|(_, obj)| obj.kind.as_bait_maker().is_some());
 
         if game_state.globals.in_game_time >= self.stop_time {
-            // We've reached the stopping time.  Grab the bait maker
-            // before we leave.
-            if let Some((bait_maker_loc, bait_maker)) = &opt_bait_maker
-                && bait_maker_loc.name == game_state.player.room_name
-                && bait_maker.tile.chessboard_dist(game_state.player.tile())
-                    <= 1
-            {
-                let pickup = PickUpMachine::new(
-                    bait_maker_loc.name.clone(),
-                    bait_maker.tile,
-                );
-                if !pickup.is_completed(game_state)? {
-                    return Ok(pickup.into());
-                }
+            if let Some(pickup) = self.pickup_bait_maker(game_state)? {
+                // We've reached the stopping time, but should grab
+                // the bait maker before we leave.
+                return Ok(pickup.into());
             }
 
             return Ok(BotGoalResult::Completed);
@@ -405,6 +429,20 @@ impl BotGoal for FishingGoal {
             return Ok(BotGoalResult::Completed);
         }
 
+        if matches!(self.loc, FishingLocation::Lake) {
+            let goal = SmeltOre::new()
+                .move_ore_from_farm(false)
+                .allow_crafting_furnaces(false)
+                .leave_ore_at_mines(true);
+            let plan = goal.smelting_plan(game_state)?;
+            if plan.total_to_start() >= 5 && !goal.is_completed(game_state)? {
+                if let Some(pickup) = self.pickup_bait_maker(game_state)? {
+                    return Ok(pickup.into());
+                }
+                return Ok(goal.into());
+            }
+        }
+
         let opt_bubbles = match self.loc {
             FishingLocation::Catfish => FishInBubbles::choose_bubbles(
                 game_state,
@@ -481,6 +519,7 @@ impl BotGoal for FishingGoal {
                 .expect("Protected by earlier as_bait_maker().is_some() check");
 
             if bait_maker.held_item.is_none()
+                && in_game_time + TimeDelta::from_minutes(20) < self.stop_time
                 && let Some(into_bait) =
                     inventory.worst_quality_of_type(&preferred_fish)
             {
@@ -527,6 +566,15 @@ impl BotGoal for FishingGoal {
                 .find(|item| matches!(item.category, Some(ItemCategory::Junk)))
         {
             return Ok(DiscardItemGoal::new(junk.id.clone()).into());
+        }
+
+        if in_game_time + TimeDelta::from_minutes(20) >= self.stop_time {
+            // Pick up the bait maker before running out of time for
+            // fishing.  This includes picking it up at the end of the
+            // day.
+            if let Some(pickup) = self.pickup_bait_maker(game_state)? {
+                return Ok(pickup.into());
+            }
         }
 
         if self.stop_time > Timestamp::new(2530)
