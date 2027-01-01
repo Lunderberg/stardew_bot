@@ -467,10 +467,6 @@ impl MineDelvingGoal {
         game_state: &GameState,
         _actions: &mut ActionCollector,
     ) -> Result<BotGoalResult, Error> {
-        if game_state.globals.in_game_time >= self.stop_time {
-            return Ok(BotGoalResult::Completed);
-        }
-
         // If there's anything to prepare before going down, do so.
         // The check for the `mine_elevator_menu` is to avoid an edge
         // case that occurs if the furnaces finish smelting at the
@@ -482,6 +478,10 @@ impl MineDelvingGoal {
             return Ok(prepare
                 .cancel_if(|game_state| game_state.player.room_name != "Mine")
                 .into());
+        }
+
+        if game_state.globals.in_game_time >= self.stop_time {
+            return Ok(BotGoalResult::Completed);
         }
 
         if let Some(goals) =
