@@ -53,7 +53,33 @@ pub struct SmeltingPlan {
     fire_quartz: usize,
 }
 
-impl SmeltingPlan {}
+/// Internal struct used to track the amount of resources remaining in the plan.
+#[derive(Clone, Copy, Default)]
+struct SmeltingState {
+    // Fields used for temporary state.
+    copper_ore: isize,
+    copper_bars: isize,
+    iron_ore: isize,
+    iron_bars: isize,
+    gold_ore: isize,
+    iridium_ore: isize,
+    stone: isize,
+    coal: isize,
+    quartz: isize,
+    fire_quartz: isize,
+    furnace_items: isize,
+    required_refined_quartz: isize,
+    num_available_furnaces: isize,
+    num_furnace_spaces: isize,
+    // Fields that will be used to populate `SmeltingPlan`
+    new_copper_bars: isize,
+    new_iron_bars: isize,
+    new_gold_bars: isize,
+    new_iridium_bars: isize,
+    smelted_quartz: isize,
+    smelted_fire_quartz: isize,
+    new_furnaces: isize,
+}
 
 impl SmeltOre {
     pub fn new() -> Self {
@@ -161,188 +187,197 @@ impl SmeltOre {
             }
         });
 
-        let mut copper_ore = available.item_count(&ItemId::COPPER_ORE);
-        let mut copper_bars = available.item_count(&ItemId::COPPER_BAR);
-        let mut iron_ore = available.item_count(&ItemId::IRON_ORE);
-        let mut iron_bars = available.item_count(&ItemId::IRON_BAR);
-        let mut gold_ore = available.item_count(&ItemId::GOLD_ORE);
-        let mut iridium_ore = available.item_count(&ItemId::IRIDIUM_ORE);
-        let mut stone = available.item_count(&ItemId::STONE);
-        let mut coal = available.item_count(&ItemId::COAL);
-        let mut quartz = available.item_count(&ItemId::QUARTZ);
-        let mut fire_quartz = available.item_count(&ItemId::FIRE_QUARTZ);
-        let mut furnace_items = available.item_count(&ItemId::FURNACE);
+        let mut state = SmeltingState {
+            copper_ore: available.item_count(&ItemId::COPPER_ORE) as isize,
+            copper_bars: available.item_count(&ItemId::COPPER_BAR) as isize,
+            new_copper_bars: 0,
+            iron_ore: available.item_count(&ItemId::IRON_ORE) as isize,
+            iron_bars: available.item_count(&ItemId::IRON_BAR) as isize,
+            new_iron_bars: 0,
+            gold_ore: available.item_count(&ItemId::GOLD_ORE) as isize,
+            new_gold_bars: 0,
+            iridium_ore: available.item_count(&ItemId::IRIDIUM_ORE) as isize,
+            new_iridium_bars: 0,
+            stone: available.item_count(&ItemId::STONE) as isize,
+            coal: available.item_count(&ItemId::COAL) as isize,
+            quartz: available.item_count(&ItemId::QUARTZ) as isize,
+            smelted_quartz: 0,
+            fire_quartz: available.item_count(&ItemId::FIRE_QUARTZ) as isize,
+            smelted_fire_quartz: 0,
+            furnace_items: available.item_count(&ItemId::FURNACE) as isize,
+            new_furnaces: 0,
+            required_refined_quartz: {
+                let num_required = game_state
+                    .iter_reserved_items()?
+                    .filter(|(id, _)| *id == &ItemId::REFINED_QUARTZ)
+                    .map(|(_, count)| count)
+                    .sum::<usize>();
 
-        let mut required_refined_quartz = {
-            let num_required = game_state
-                .iter_reserved_items()?
-                .filter(|(id, _)| *id == &ItemId::REFINED_QUARTZ)
-                .map(|(_, count)| count)
-                .sum::<usize>();
+                let num_at_farm = game_state
+                    .iter_stored_items("Farm")?
+                    .filter(|item| item.id == ItemId::REFINED_QUARTZ)
+                    .map(|item| item.count)
+                    .sum::<usize>();
 
-            let num_at_farm = game_state
-                .iter_stored_items("Farm")?
-                .filter(|item| item.id == ItemId::REFINED_QUARTZ)
-                .map(|item| item.count)
-                .sum::<usize>();
+                let num_at_mines =
+                    available.item_count(&ItemId::REFINED_QUARTZ);
 
-            let num_at_mines = available.item_count(&ItemId::REFINED_QUARTZ);
-
-            num_required.saturating_sub(num_at_farm + num_at_mines)
+                num_required.saturating_sub(num_at_farm + num_at_mines) as isize
+            },
+            num_available_furnaces: 0,
+            num_furnace_spaces: OFFSETS_ELEVATOR_TO_FURNACE.len() as isize,
         };
-
-        let mut num_available_furnaces = 0;
-        let mut num_old_furnaces = 0;
-
         mines
             .objects
             .iter()
             .filter_map(|obj| obj.kind.as_furnace())
             .for_each(|furnace| {
-                num_old_furnaces += 1;
+                state.num_furnace_spaces -= 1;
 
                 let can_harvest = furnace.ready_to_harvest;
                 let can_load = furnace.held_item.is_none() || can_harvest;
                 if can_load {
-                    num_available_furnaces += 1;
+                    state.num_available_furnaces += 1;
                 }
             });
-        let mut num_furnace_spaces = OFFSETS_ELEVATOR_TO_FURNACE
-            .len()
-            .saturating_sub(num_old_furnaces);
 
-        let mut plan = SmeltingPlan {
-            new_furnaces: 0,
-            copper_bars: 0,
-            iron_bars: 0,
-            gold_bars: 0,
-            iridium_bars: 0,
-            quartz: 0,
-            fire_quartz: 0,
-        };
-
-        fn limiting_factor<const N: usize>(values: [usize; N]) -> usize {
-            values.into_iter().min().unwrap_or(0)
+        fn generic_smelt(
+            state: &mut SmeltingState,
+            delta: &SmeltingState,
+        ) -> bool {
+            macro_rules! fields {
+                ( $( $field:ident ),* $(,)? ) => {
+                    [
+                        $(
+                            (&mut state.$field, delta.$field),
+                        )*
+                    ]
+                }
+            }
+            let fields = fields! {
+                copper_ore,
+                copper_bars,
+                iron_ore,
+                iron_bars,
+                gold_ore,
+                iridium_ore,
+                stone,
+                coal,
+                quartz,
+                fire_quartz,
+                furnace_items,
+                required_refined_quartz,
+                num_available_furnaces,
+                num_furnace_spaces,
+                new_copper_bars,
+                new_iron_bars,
+                new_gold_bars,
+                new_iridium_bars,
+                smelted_quartz,
+                smelted_fire_quartz,
+                new_furnaces,
+            };
+            let can_smelt = fields
+                .iter()
+                .all(|(current, delta)| **current + *delta >= 0);
+            if can_smelt {
+                fields.into_iter().for_each(|(current, delta)| {
+                    *current += delta;
+                });
+            }
+            can_smelt
         }
 
+        let placement = SmeltingState {
+            new_furnaces: 1,
+            num_available_furnaces: 1,
+            furnace_items: -1,
+            num_furnace_spaces: -1,
+            ..Default::default()
+        };
+
+        let base_smelt = SmeltingState {
+            coal: -1,
+            num_available_furnaces: -1,
+            ..Default::default()
+        };
+        let mut smelting_rules = [
+            SmeltingState {
+                new_iridium_bars: 1,
+                iridium_ore: -5,
+                ..base_smelt
+            },
+            SmeltingState {
+                new_gold_bars: 1,
+                gold_ore: -5,
+                ..base_smelt
+            },
+            SmeltingState {
+                new_iron_bars: 1,
+                iron_bars: 1,
+                iron_ore: -5,
+                ..base_smelt
+            },
+            SmeltingState {
+                smelted_quartz: 1,
+                quartz: -1,
+                required_refined_quartz: -1,
+                ..base_smelt
+            },
+            SmeltingState {
+                smelted_fire_quartz: 1,
+                fire_quartz: -1,
+                required_refined_quartz: -3,
+                ..base_smelt
+            },
+            SmeltingState {
+                new_copper_bars: 1,
+                copper_bars: 1,
+                copper_ore: -5,
+                ..base_smelt
+            },
+        ];
+
+        if !self.allow_crafting_furnaces {
+            // We aren't going to be crafting any additional furnaces.
+            // Therefore, prefer smelting the faster ores, so that we
+            // can get through as much as possible in the available
+            // time.
+            smelting_rules.reverse();
+        }
+
+        let smelting_rules_with_furnace = smelting_rules.map(|mut delta| {
+            delta.copper_ore -= 20;
+            delta.stone -= 25;
+            delta.num_furnace_spaces -= 1;
+            delta
+        });
+
         loop {
-            let fire_quartz_to_smelt = limiting_factor([
-                fire_quartz,
-                coal,
-                num_available_furnaces,
-                required_refined_quartz,
-            ]);
-            if fire_quartz_to_smelt > 0 {
-                plan.fire_quartz += fire_quartz_to_smelt;
-                fire_quartz -= fire_quartz_to_smelt;
-                coal -= fire_quartz_to_smelt;
-                num_available_furnaces -= fire_quartz_to_smelt;
-                required_refined_quartz = required_refined_quartz
-                    .saturating_sub(3 * fire_quartz_to_smelt);
-            }
-
-            let quartz_to_smelt = limiting_factor([
-                quartz,
-                coal,
-                num_available_furnaces,
-                required_refined_quartz,
-            ]);
-            if quartz_to_smelt > 0 {
-                plan.quartz += quartz_to_smelt;
-                quartz -= quartz_to_smelt;
-                coal -= quartz_to_smelt;
-                num_available_furnaces -= quartz_to_smelt;
-                required_refined_quartz -= quartz_to_smelt;
-            }
-
-            let place_furnaces =
-                limiting_factor([furnace_items, num_furnace_spaces]);
-            if place_furnaces > 0
-                && num_available_furnaces == 0
-                && coal >= 1
-                && (copper_ore >= 5
-                    || iron_ore >= 5
-                    || gold_ore >= 5
-                    || iridium_ore >= 5)
-            {
-                plan.new_furnaces += 1;
-                furnace_items -= 1;
-                num_available_furnaces += 1;
-            }
-
-            let new_iridium_bars = limiting_factor([
-                iridium_ore / 5,
-                coal,
-                num_available_furnaces,
-            ]);
-            let new_gold_bars =
-                limiting_factor([gold_ore / 5, coal, num_available_furnaces]);
-            let new_iron_bars =
-                limiting_factor([iron_ore / 5, coal, num_available_furnaces]);
-            let new_copper_bars =
-                limiting_factor([copper_ore / 5, coal, num_available_furnaces]);
-            let new_furnaces = if self.allow_crafting_furnaces {
-                let for_gold = limiting_factor([
-                    copper_ore / 20,
-                    stone / 25,
-                    gold_ore / 5,
-                    coal,
-                    num_furnace_spaces,
-                ]);
-                let for_iron = limiting_factor([
-                    copper_ore / 20,
-                    stone / 25,
-                    iron_ore / 5,
-                    coal,
-                    num_furnace_spaces,
-                ]);
-                let for_copper = limiting_factor([
-                    copper_ore / 25,
-                    stone / 25,
-                    coal,
-                    num_furnace_spaces,
-                ]);
-                [for_gold, for_iron, for_copper].into_iter().max().unwrap()
-            } else {
-                0
-            };
-
-            if new_iridium_bars > 0 {
-                plan.iridium_bars += new_iridium_bars;
-                iridium_ore -= 5 * new_iridium_bars;
-                coal -= new_iridium_bars;
-                num_available_furnaces -= new_iridium_bars;
-            } else if new_gold_bars > 0 {
-                plan.gold_bars += new_gold_bars;
-                gold_ore -= 5 * new_gold_bars;
-                coal -= new_gold_bars;
-                num_available_furnaces -= new_gold_bars;
-            } else if new_iron_bars > 0
-                && (iron_bars <= copper_bars || new_copper_bars == 0)
-            {
-                plan.iron_bars += new_iron_bars;
-                iron_bars += new_iron_bars;
-                iron_ore -= 5 * new_iron_bars;
-                coal -= new_iron_bars;
-                num_available_furnaces -= new_iron_bars;
-            } else if new_copper_bars > 0 {
-                plan.copper_bars += new_copper_bars;
-                copper_bars += new_copper_bars;
-                copper_ore -= 5 * new_copper_bars;
-                coal -= new_copper_bars;
-                num_available_furnaces -= new_copper_bars;
-            } else if new_furnaces > 0 {
-                plan.new_furnaces += new_furnaces;
-                num_available_furnaces += new_furnaces;
-                copper_ore -= new_furnaces * 20;
-                stone -= new_furnaces * 25;
-                num_furnace_spaces -= new_furnaces;
-            } else {
+            let smelted = std::iter::empty()
+                .chain(std::iter::once(&placement))
+                .chain(&smelting_rules)
+                .chain(
+                    smelting_rules_with_furnace
+                        .iter()
+                        .filter(|_| self.allow_crafting_furnaces),
+                )
+                .find(|delta| generic_smelt(&mut state, delta))
+                .is_some();
+            if !smelted {
                 break;
             }
         }
 
-        Ok(plan)
+        Ok(SmeltingPlan {
+            new_furnaces: state.new_furnaces as usize,
+            copper_bars: state.new_copper_bars as usize,
+            iron_bars: state.new_iron_bars as usize,
+            gold_bars: state.new_gold_bars as usize,
+            iridium_bars: state.new_iridium_bars as usize,
+            quartz: state.smelted_quartz as usize,
+            fire_quartz: state.smelted_fire_quartz as usize,
+        })
     }
 
     fn pick_up_from_farm(
