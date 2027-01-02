@@ -360,6 +360,8 @@ impl SmeltOre {
         }
 
         let smelting_rules_with_furnace = smelting_rules.map(|mut delta| {
+            delta.num_available_furnaces += 1;
+            delta.new_furnaces += 1;
             delta.copper_ore -= 20;
             delta.stone -= 25;
             delta.num_furnace_spaces -= 1;
