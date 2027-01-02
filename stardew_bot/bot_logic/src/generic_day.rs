@@ -4,7 +4,9 @@ use crate::{
     TurnInBundlesGoal, UpgradeBackpackGoal, UpgradeFishingRodGoal,
     UpgradeToolGoal,
 };
-use game_state::{CropPhase, GameState, ItemCategory, ItemId, Quality};
+use game_state::{
+    CropPhase, GameState, ItemCategory, ItemId, Quality, Timestamp,
+};
 
 use super::{
     BuyFromMerchantGoal, CheckAllMail, ClearFarmGoal, CollectNearbyItems,
@@ -59,6 +61,18 @@ impl BotGoal for GenericDay {
             .cloned()
             .unwrap_or(0);
 
+        // Since this goal is intended to run once at the start of
+        // each day, it generally should avoid depending on the
+        // current time of day, with completed goals checking their
+        // completion criteria and finishing immediately.  For some
+        // repeatable goals such as smelting, resuming the bot may
+        // erroneously re-trigger a goal that had already been
+        // completed.  In that case, the time of day may be used to
+        // restrict a start-of-day activity.
+        let in_game_time = game_state.globals.in_game_time;
+
+        let events_triggered = &game_state.globals.events_triggered;
+
         let should_buy_iridium_rod = {
             let has_iridium_rod = game_state
                 .player
@@ -70,7 +84,7 @@ impl BotGoal for GenericDay {
                 .any(|rod| rod.can_use_tackle());
 
             !has_iridium_rod
-                && game_state.globals.events_triggered.contains("ccBoilerRoom")
+                && events_triggered.contains("ccBoilerRoom")
                 && game_state.daily.tomorrow_weather == "Rain"
                 && game_state.globals.days_played() % 7 != 6
         };
@@ -404,12 +418,11 @@ impl BotGoal for GenericDay {
             // before mining.
             let tool_upgrade = UpgradeToolGoal::new(pickaxe.clone());
             let mine_delving = MineDelvingGoal::new().stop_time(1500);
-            let vault_cash =
-                if game_state.globals.events_triggered.contains("ccVault") {
-                    0
-                } else {
-                    42500
-                };
+            let vault_cash = if events_triggered.contains("ccVault") {
+                0
+            } else {
+                42500
+            };
             stack
                 .then_if(mine_delving.prepare_at_farm(game_state)?, at_farm)
                 .then_if(
@@ -439,11 +452,13 @@ impl BotGoal for GenericDay {
                 .then(FishingGoal::new(FishingLocation::Lake))
         } else if current_pickaxe.is_none() {
             stack
-                .then(
+                .then_if(
                     SmeltOre::new()
                         .move_ore_from_farm(true)
                         .allow_crafting_furnaces(false)
                         .leave_ore_at_mines(true),
+                    in_game_time < Timestamp::new(630)
+                        && events_triggered.contains("ccBoilerRoom"),
                 )
                 .then(HarvestCropsGoal::new())
                 .then(plant_crops)
