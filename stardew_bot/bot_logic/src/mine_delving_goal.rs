@@ -192,7 +192,6 @@ impl MineDelvingGoal {
 
         let prepare = InventoryGoal::new(!self.keep_previous_inventory)
             .with(game_state.current_pickaxe()?.cloned())
-            .with(ItemId::HOE)
             .with_exactly(iter_items_to_transfer)
             .stamina_recovery_slots(6)
             .with_weapon();
@@ -425,6 +424,7 @@ impl MineDelvingGoal {
                 .map(|(_, (item, _))| item);
 
             prepare
+                .with(ItemId::SALAD.with_count(100))
                 .with(ItemId::HOE)
                 .with(ItemId::FIBERGLASS_ROD)
                 .with(ItemId::IRIDIUM_ROD)
