@@ -123,6 +123,8 @@ impl MineDelvingGoal {
     }
 
     pub fn is_completed(&self, game_state: &GameState) -> Result<bool, Error> {
+        let pickaxe_available = game_state.current_pickaxe()?.is_some();
+
         let after_stop_time = game_state.globals.in_game_time >= self.stop_time;
 
         let currently_in_mines =
@@ -135,7 +137,8 @@ impl MineDelvingGoal {
             .cloned()
             .unwrap_or(0);
 
-        Ok(!currently_in_mines && (current_day < 5 || after_stop_time))
+        Ok(!currently_in_mines
+            && (current_day < 5 || after_stop_time || !pickaxe_available))
     }
 
     pub fn prepare_at_farm(
@@ -688,6 +691,10 @@ impl MineSingleLevel {
     }
 
     fn should_go_up(&self, game_state: &GameState) -> Result<bool, Error> {
+        if game_state.current_pickaxe()?.is_none() {
+            return Ok(true);
+        }
+
         if self.mineshaft_level == 120 {
             // Having reached the bottom, time to go back up.
             return Ok(true);
