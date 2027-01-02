@@ -220,18 +220,6 @@ impl BotGoal for TurnInBundlesGoal {
         game_state: &GameState,
         actions: &mut ActionCollector,
     ) -> Result<BotGoalResult, Error> {
-        if self
-            .bundle_tick
-            .take_if(|tick| game_state.globals.game_mode_tick != *tick)
-            .is_some()
-        {
-            // Completing rooms can cause changes to the walkability
-            // of tiles within the Community Center.  It's too slow to
-            // read these on each frame, so these are only updated on
-            // request from a `BotGoal`.
-            actions.refresh_current_location();
-        }
-
         let Some((next_bundle, opt_next_item)) =
             self.to_turn_in(game_state, true)?.next()
         else {

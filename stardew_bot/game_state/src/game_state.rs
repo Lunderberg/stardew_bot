@@ -283,6 +283,26 @@ impl GameState {
             });
         }
 
+        if let Some(community_center) = self
+            .locations
+            .iter_mut()
+            .find(|loc| loc.name == "CommunityCenter")
+        {
+            // This blockage appears after completing the vault
+            // bundle.  It probably would be cleaner to have
+            // `TurnInBundlesGoal` identify the exact point when this
+            // occurs and call `actions.refresh_current_location()`,
+            // but since it's a less traveled area it's simpler to
+            // just treat those tiles as permanently blocked.
+            let table_rect = Rectangle::<isize> {
+                top_left: Vector::new(48, 5),
+                shape: Vector::new(4, 2),
+            };
+            table_rect.iter_points().for_each(|tile| {
+                community_center.blocked[tile] = true;
+            });
+        }
+
         Ok(())
     }
 
